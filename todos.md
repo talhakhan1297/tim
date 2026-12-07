@@ -4,12 +4,12 @@ A very minimal terminal text editor written in Python. Open a file with `tim fil
 
 ## Features
 
-- [ ] open an existing file with `tim` command (error if the file doesn't exist)
+- [x] parse an existing file with `tim` command and throw error if the file doesn't exist
+- [x] Add installation steps in README.md
 - [ ] a clean text editor view (it will have only the file content and a bottom command field)
 - [ ] Restore the terminal on exit or crash (ctrl+c cmd)
 - [ ] command mode (`Esc`) and Insert mode (`i`) (command mode will be default)
 - [ ] commands: `:w` save, `:q` quit, `:wq` save and quit
 - [ ] add cursor and move it with arrow keys (optional: scroll vert/hort when cursor goes out of bound)
 - [ ] Insert and delete text, split and join lines
-- [ ] Add installation steps in README.md
 - [ ] Undo and redo
