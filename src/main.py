@@ -20,23 +20,10 @@ entered_command: str = ""
 
 
 def main():
-    args = sys.argv
-    filepath = args[1]
-
-    if not os.path.exists(filepath):
-        print("[ERROR] File doesn't exist")
-        sys.exit(1)
+    handle_args()
 
     try:
-        enable_raw_mode()
-        sys.stdout.write("\x1b[?1049h")   # enter alternate screen
-        sys.stdout.write("\x1b[2J")       # clear screen
-
-        signal.signal(signal.SIGWINCH, on_resize)
-        (height, width) = os.get_terminal_size()
-
-        draw_command_field(height, width)
-        enter_command_mode(height)
+        setup_editor()
 
         # with open(filepath, "r") as file:
         #     from_file_contents = file.read()
@@ -64,20 +51,37 @@ def main():
                 sys.stdout.flush()
 
     finally:
-        disable_raw_mode()
+        clean_and_exit()
 
 
-def enable_raw_mode():
+def handle_args():
+    args = sys.argv
+    filepath = args[1]
+
+    if not os.path.exists(filepath):
+        print("[ERROR] File doesn't exist")
+        sys.exit(1)
+
+
+def setup_editor():
     tty.setraw(fd)
+    sys.stdout.write("\x1b[?1049h")   # enter alternate screen
+    sys.stdout.write("\x1b[2J")       # clear screen
+    size = os.get_terminal_size()
+
+    draw_command_field(size.lines, size.columns)
+    enter_command_mode(size.lines)
+
+    signal.signal(signal.SIGWINCH, on_resize)
 
 
-def disable_raw_mode():
-    termios.tcsetattr(fd, termios.TCSADRAIN, old)  # disable_raw_mode
-    sys.stdout.write("\x1b[?10491")  # exit alternate screen
+def clean_and_exit():
+    termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    sys.stdout.write("\x1b[?10491")   # exit alternate screen
     sys.stdout.write("\x1b[?25h")   # reset cursor
 
 
-def on_resize(_, __):
+def on_resize(signum, frame):
     size = os.get_terminal_size()
     height = size.lines
     width = size.columns
