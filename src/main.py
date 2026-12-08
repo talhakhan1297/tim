@@ -17,6 +17,7 @@ class Mode(Enum):
 
 current_mode: Mode = Mode.COMMAND
 entered_command: str = ""
+cursor_position: tuple[int, int] = (1, 1)  # (row, col)
 
 
 def main():
@@ -49,6 +50,7 @@ def main():
                 # TODO: Handle backspace, tab and enter
                 sys.stdout.write(key)
                 sys.stdout.flush()
+                update_cursor_position()
 
     finally:
         clean_and_exit()
@@ -67,9 +69,10 @@ def setup_editor():
     tty.setraw(fd)
     sys.stdout.write("\x1b[?1049h")   # enter alternate screen
     sys.stdout.write("\x1b[2J")       # clear screen
+    sys.stdout.flush()
     size = os.get_terminal_size()
 
-    draw_command_field(size.lines, size.columns)
+    draw_command_field(size)
     enter_command_mode(size.lines)
 
     signal.signal(signal.SIGWINCH, on_resize)
@@ -77,29 +80,38 @@ def setup_editor():
 
 def clean_and_exit():
     termios.tcsetattr(fd, termios.TCSADRAIN, old)
-    sys.stdout.write("\x1b[?10491")   # exit alternate screen
+    sys.stdout.write("\x1b[?1049l")   # exit alternate screen
     sys.stdout.write("\x1b[?25h")   # reset cursor
+    sys.stdout.flush()
 
 
 def on_resize(signum, frame):
     size = os.get_terminal_size()
+    sys.stdout.write("\x1b[2J\x1b[H")       # clear screen
+    sys.stdout.flush()
+
+    previous_cursor_position = cursor_position  # TODO:
+    draw_command_field(size)
+    set_cursor_position(previous_cursor_position)
+
+
+def draw_command_field(size):
+    # move cursor to second last line and write underscores till width
     height = size.lines
     width = size.columns
-    draw_command_field(height, width)
+    set_cursor_position((height - 1, 1))
+    # sys.stdout.write("\x1b[2K")
+    sys.stdout.flush()
 
-
-def draw_command_field(height: int, width: int):
-    # move cursor to second last line and write underscores till width
-    sys.stdout.write(f"\x1b[{height - 1};1H")
-    sys.stdout.write("_" * width)
+    sys.stdout.write("_" * (width - 1))
     sys.stdout.flush()
 
 
-def enter_command_mode(height):
+def enter_command_mode(height: int):
     # move cursor to command field
     global current_mode
     current_mode = Mode.COMMAND
-    sys.stdout.write(f"\x1b[{height};1H")
+    set_cursor_position((height, 1))
     sys.stdout.flush()
 
 
@@ -107,8 +119,34 @@ def enter_insert_mode():
     # move cursor to edit field (1, 1)
     global current_mode
     current_mode = Mode.INSERT
-    sys.stdout.write(f"\x1b[1;1H")
+    set_cursor_position((1, 1))
     sys.stdout.flush()
+
+
+def set_cursor_position(position: tuple[int, int]):
+    global cursor_position
+    row = position[0]
+    col = position[1]
+    cursor_position = (row, col)
+    sys.stdout.write(f"\x1b[{row};{col}H")
+    sys.stdout.flush()
+
+
+def update_cursor_position():
+    sys.stdout.write("\x1b[6n")
+    sys.stdout.flush()
+
+    response = ""
+    while True:
+        ch = sys.stdin.read(1)
+        response += ch
+        if ch == "R":
+            break
+
+    # response looks like "\x1b[12;5R"
+    row, col = response[2:-1].split(";")
+    global cursor_position
+    cursor_position = (int(row), int(col))
 
 
 main()
