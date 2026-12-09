@@ -7,10 +7,10 @@ import tty
 
 from render import render
 from state import state
+from input_handler import input_handler
 
 fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
-needs_redraw = False
 
 
 def main():
@@ -18,43 +18,7 @@ def main():
 
     try:
         setup_editor()
-        global needs_redraw
-
-        while True:
-            # wait up to 50ms for a key; returns early if one arrives
-            ready, _, _ = select.select([fd], [], [], 0.05)
-
-            if needs_redraw:
-                needs_redraw = False
-                render()
-
-            if not ready:
-                continue  # timed out, no key, loop again
-
-            key = os.read(fd, 1).decode()
-
-            if key == "q":
-                break
-            if key == "\x1b":
-                arrow_key = os.read(fd, 2).decode()
-                if arrow_key == "[A":  # up arrow
-                    sys.stdout.write("up")
-                if arrow_key == "[B":  # down arrow
-                    sys.stdout.write("down")
-                if arrow_key == "[C":  # right arrow
-                    sys.stdout.write("right")
-                if arrow_key == "[D":  # left arrow
-                    sys.stdout.write("left")
-                sys.stdout.flush()
-
-            # if key == "i" and current_mode != Mode.INSERT:
-            #     enter_insert_mode()
-            #     continue
-
-            # if str.isprintable(key):
-            #     # TODO: Handle backspace, tab and enter, arrow keys
-            #     sys.stdout.write(key)
-            #     sys.stdout.flush()
+        loop()
 
     finally:
         clean_and_exit()
@@ -79,7 +43,11 @@ def setup_editor():
     read_file()
     render()
 
-    signal.signal(signal.SIGWINCH, on_resize)
+    # signal.signal(signal.SIGWINCH, on_resize)
+    signal.signal(
+        signal.SIGWINCH,
+        lambda _, __: state.update(needs_redraw=True)
+    )
 
 
 def read_file():
@@ -92,9 +60,19 @@ def read_file():
     state["lines"] = lines
 
 
-def on_resize(signum, frame):
-    global needs_redraw
-    needs_redraw = True
+def loop():
+    while True:
+        # wait up to 50ms for a key; returns early if one arrives
+        ready, _, _ = select.select([fd], [], [], 0.05)
+
+        if state["needs_redraw"]:
+            state["needs_redraw"] = False
+            render()
+
+        if not ready:
+            continue  # timed out, no key, loop again
+
+        input_handler(fd)
 
 
 def clean_and_exit():
