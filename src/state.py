@@ -6,13 +6,6 @@ class Mode(Enum):
     COMMAND = 1
 
 
-class ArrowKey(Enum):
-    UP = 0
-    DOWN = 1
-    RIGHT = 2
-    LEFT = 2
-
-
 state = {
     "file_path": "",
     "mode": Mode.COMMAND,
