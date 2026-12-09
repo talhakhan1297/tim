@@ -28,6 +28,8 @@ def input_handler(file_descriptor: int):
         if arrow_key == "[D":  # left arrow
             move_cursor(ArrowKey.LEFT)
 
+        state["needs_redraw"] = True
+
         # if key == "i" and current_mode != Mode.INSERT:
         #     enter_insert_mode()
         #     continue

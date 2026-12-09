@@ -8,7 +8,7 @@ class Mode(Enum):
 
 state = {
     "file_path": "",
-    "mode": Mode.COMMAND,
+    "mode": Mode.INSERT,  # default must be command
     "lines": [""],  # file contents split in lines
     "cy": 0, "cx": 0,  # cursor location in lines list (0-based)
     "command": "",
