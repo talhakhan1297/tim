@@ -25,7 +25,7 @@ def render():
 
     for line in state["lines"]:
         if len(visible_lines) >= usable_text_rows:
-            visible_lines = visible_lines[0:usable_text_rows]
+            visible_lines = visible_lines[:usable_text_rows]
             break
         wrapped_lines = wrap(line, useable_text_cols)
         visible_lines.extend(wrapped_lines)
@@ -39,23 +39,27 @@ def render():
 
     # Moves to second last row. Clears row. Write cols - 1 underscores.
     terminal_commands.append(
-        f"\x1b[{total_rows-1};1H\x1b[2K" + "_" * (total_cols - 1)
+        f"\x1b[{total_rows-1};1H\x1b[2K" + "_" * useable_text_cols
     )
     # Moves to last row. Clears row. Write command from state.
     terminal_commands.append(
-        f"\x1b[{total_rows};1H\x1b[2K" + state["command"][:total_cols - 1]
+        f"\x1b[{total_rows};1H\x1b[2K" + state["command"][:useable_text_cols]
     )
 
-    # # Works out where the cursor should end up in command mode.
-    # if state["mode"] is Mode.COMMAND:
-    #     r, c = total_rows, len(state["command"]) + 1
-    # else:
-    #     # TODO: NEEDS ANOTHER LOOK
-    #     r = min(state["cy"] + 1, usable_text_rows)
-    #     c = min(state["cx"] + 1, total_cols)
+    # # Works out where the cursor should end up in command/insert mode.
+    terminal_row = 0
+    terminal_col = 0
 
-    # # Moves to cursor to decide place and shows it.
-    # terminal_commands.append(f"\x1b[{r};{c}H\x1b[?25h")
+    if state["mode"] is Mode.COMMAND:
+        terminal_row = total_rows,
+        terminal_col = min(total_cols, len(state["command"]) + 1)
+
+    elif state["mode"] is Mode.INSERT:
+        terminal_row = min(state["cy"] + 1, usable_text_rows)
+        terminal_col = min(state["cx"] + 1, useable_text_cols)
+
+    # Moves to cursor to decide place and shows it.
+    terminal_commands.append(f"\x1b[{terminal_row};{terminal_col}H\x1b[?25h")
 
     # Write the whole list of command in one go and flushes it.
     sys.stdout.write("".join(terminal_commands))

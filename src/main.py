@@ -29,11 +29,23 @@ def main():
                 render()
 
             if not ready:
-                continue          # timed out, no key, loop again
+                continue  # timed out, no key, loop again
 
             key = os.read(fd, 1).decode()
+
             if key == "q":
                 break
+            if key == "\x1b":
+                arrow_key = os.read(fd, 2).decode()
+                if arrow_key == "[A":  # up arrow
+                    sys.stdout.write("up")
+                if arrow_key == "[B":  # down arrow
+                    sys.stdout.write("down")
+                if arrow_key == "[C":  # right arrow
+                    sys.stdout.write("right")
+                if arrow_key == "[D":  # left arrow
+                    sys.stdout.write("left")
+                sys.stdout.flush()
 
             # if key == "i" and current_mode != Mode.INSERT:
             #     enter_insert_mode()
