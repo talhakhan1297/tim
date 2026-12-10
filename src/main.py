@@ -28,10 +28,18 @@ def main():
 
 def handle_args():
     args = sys.argv
+    if len(args) < 2:
+        print("Usage: ./tim <filename>")
+        sys.exit(1)
+
     filepath = args[1]
 
     if not os.path.exists(filepath):
         print("[ERROR] File doesn't exist")
+        sys.exit(1)
+
+    if not os.path.isfile(filepath):
+        print("[ERROR] Not a file")
         sys.exit(1)
 
     state["file_path"] = filepath
