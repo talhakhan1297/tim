@@ -21,7 +21,12 @@ def render():
     tcursor_row = 1
     tcursor_col = 1
 
-    scroll = 0
+    scroll = state["scroll"]
+
+    def set_scroll(value: int):
+        global scroll
+        scroll = value
+        state["scroll"] = value
 
     if total_cols < 2 or total_rows < 3:
         sys.stdout.write("\x1b[2J\x1b[H")
@@ -35,10 +40,17 @@ def render():
 
         if index == state["cy"]:
             tcursor_row = min(usable_text_rows, tcursor_row_buffer)
-            if tcursor_row_buffer != tcursor_row:
-                diff = tcursor_row_buffer - tcursor_row
-                wrapped_lines_length = len(wrapped_lines) - 1
-                scroll = diff + wrapped_lines_length
+            wrapped_lines_length = len(wrapped_lines) - 1
+            next_scroll = tcursor_row_buffer - tcursor_row + wrapped_lines_length
+
+            if scroll > next_scroll:
+                tcursor_row = max(0, tcursor_row_buffer - scroll)
+                if tcursor_row == 0:
+                    set_scroll(scroll - 1)
+            else:
+                set_scroll(
+                    tcursor_row_buffer - tcursor_row + wrapped_lines_length
+                )
                 tcursor_row -= wrapped_lines_length
 
             count = 0

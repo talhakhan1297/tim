@@ -11,8 +11,7 @@ a very minimal terminal text editor written in Python. Open a file with `tim fil
 - [x] handle window resizing and line wraping
 - [x] handle arrow key inputs
 - [x] add cursor and move it with arrow keys
-- [ ] scroll vert/hort when cursor goes out of bound
-- [ ] command mode (`Esc`) and Insert mode (`i`) (command mode will be default)
-- [ ] commands: `:w` save, `:q` quit, `:wq` save and quit
-- [ ] insert and delete text, split and join lines
+- [x] scroll vert/hort when cursor goes out of bound and window resizing and keeping cursor line in view
+- [ ] command mode (`Esc`) and commands: `:w` save, `:q` quit, `:wq` save and quit (command mode will be default)
+- [ ] insert mode (`i`), insert and delete text, split and join lines (maintain cursor and scroll)
 - [ ] undo and redo
