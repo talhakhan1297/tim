@@ -1,7 +1,7 @@
 import os
 import sys
-from enum import Enum
 
+from enum import Enum
 from state import state
 
 
@@ -9,7 +9,7 @@ class ArrowKey(Enum):
     UP = 0
     DOWN = 1
     RIGHT = 2
-    LEFT = 2
+    LEFT = 3
 
 
 def input_handler(file_descriptor: int):
