@@ -21,6 +21,8 @@ def render():
     tcursor_row = 1
     tcursor_col = 1
 
+    scroll = 0
+
     if total_cols < 2 or total_rows < 3:
         sys.stdout.write("\x1b[2J\x1b[H")
         sys.stdout.flush()
@@ -33,23 +35,34 @@ def render():
 
         if index == state["cy"]:
             tcursor_row = min(usable_text_rows, tcursor_row_buffer)
+            if tcursor_row_buffer != tcursor_row:
+                scroll = tcursor_row_buffer - tcursor_row
+
             count = 0
             for i, wline in enumerate(wrapped_lines):
                 count += len(wline)
                 if count == (state["cx"] + 1):
-                    tcursor_col = len(wline)
-                    tcursor_row = tcursor_row + i
+                    tcursor_col = min(total_cols, len(wline))
+                    new_row = tcursor_row + i
+                    tcursor_row = min(usable_text_rows, new_row)
+                    if new_row != tcursor_row:
+                        scroll = scroll + (new_row - tcursor_row)
                     break
                 elif count > (state["cx"] + 1):
                     diff = count - (state["cx"] + 1)
-                    tcursor_col = len(wline) - diff
-                    tcursor_row = tcursor_row + i
+                    tcursor_col = min(total_cols, len(wline) - diff)
+                    new_row = tcursor_row + i
+                    tcursor_row = min(usable_text_rows, new_row)
+                    if new_row != tcursor_row:
+                        scroll = scroll + (new_row - tcursor_row)
                     break
 
         tcursor_row_buffer += len(wrapped_lines)
 
     if len(visible_lines) >= usable_text_rows:
-        visible_lines = visible_lines[:usable_text_rows]
+        visible_line_start = 0 + scroll
+        visible_line_end = usable_text_rows + scroll
+        visible_lines = visible_lines[visible_line_start:visible_line_end]
 
     for i in range(usable_text_rows):
         # set cursor to each index+1 and clears that whole row
