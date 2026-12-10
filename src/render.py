@@ -21,19 +21,30 @@ def render():
     tcursor_row = 1
     tcursor_col = 1
 
-    tcursor_row_buffer = 1
-
     if total_cols < 2 or total_rows < 3:
         sys.stdout.write("\x1b[2J\x1b[H")
         sys.stdout.flush()
         return
 
+    tcursor_row_buffer = 1
     for index, line in enumerate(state["lines"]):
         wrapped_lines = wrap(line, useable_text_cols)
         visible_lines.extend(wrapped_lines)
 
         if index == state["cy"]:
             tcursor_row = min(usable_text_rows, tcursor_row_buffer)
+            count = 0
+            for i, wline in enumerate(wrapped_lines):
+                count += len(wline)
+                if count == (state["cx"] + 1):
+                    tcursor_col = len(wline)
+                    tcursor_row = tcursor_row + i
+                    break
+                elif count > (state["cx"] + 1):
+                    diff = count - (state["cx"] + 1)
+                    tcursor_col = len(wline) - diff
+                    tcursor_row = tcursor_row + i
+                    break
 
         tcursor_row_buffer += len(wrapped_lines)
 
