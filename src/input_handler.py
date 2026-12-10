@@ -42,12 +42,12 @@ def input_handler(file_descriptor: int):
 
 def move_cursor(pressed_key: ArrowKey):
     total_lines = len(state["lines"])
+    if total_lines == 0:
+        return
+
     y_last_index = total_lines - 1
     current_line_length = len(state["lines"][state["cy"]])
     x_last_index = current_line_length - 1 if current_line_length != 0 else 0
-
-    if total_lines == 0:
-        return
 
     match(pressed_key):
         case ArrowKey.RIGHT:

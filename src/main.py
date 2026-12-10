@@ -4,6 +4,7 @@ import signal
 import sys
 import termios
 import tty
+import unicodedata
 
 from render import render
 from state import state
@@ -15,6 +16,7 @@ old = termios.tcgetattr(fd)
 
 def main():
     handle_args()
+    read_file()
 
     try:
         setup_editor()
@@ -40,7 +42,6 @@ def setup_editor():
     sys.stdout.write("\x1b[?1049h")   # enter alternate screen
     sys.stdout.write("\x1b[2J")       # clear screen
     sys.stdout.flush()
-    read_file()
     render()
 
     # signal.signal(signal.SIGWINCH, on_resize)
@@ -56,7 +57,20 @@ def read_file():
     with open(filepath, "r") as file:
         file_contents = file.read()
 
-    lines = file_contents.splitlines()
+    # an empty file still has one (empty) line for the cursor to sit on
+    lines = file_contents.splitlines() or [""]
+
+    # tabs and wide characters (CJK, emoji, ...) take more than 1 column on
+    # screen; not supported
+    for line_number, line in enumerate(lines, start=1):
+        for char in line:
+            if char == "\t":
+                print(f"[ERROR] Tabs are not supported (line {line_number})")
+                sys.exit(1)
+            if unicodedata.east_asian_width(char) in ("W", "F"):
+                print(f"[ERROR] Wide characters are not supported (line {line_number})")
+                sys.exit(1)
+
     state["lines"] = lines
 
 
