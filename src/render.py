@@ -36,7 +36,10 @@ def render():
         if index == state["cy"]:
             tcursor_row = min(usable_text_rows, tcursor_row_buffer)
             if tcursor_row_buffer != tcursor_row:
-                scroll = tcursor_row_buffer - tcursor_row
+                diff = tcursor_row_buffer - tcursor_row
+                wrapped_lines_length = len(wrapped_lines) - 1
+                scroll = diff + wrapped_lines_length
+                tcursor_row -= wrapped_lines_length
 
             count = 0
             for i, wline in enumerate(wrapped_lines):
@@ -45,22 +48,18 @@ def render():
                     tcursor_col = min(total_cols, len(wline))
                     new_row = tcursor_row + i
                     tcursor_row = min(usable_text_rows, new_row)
-                    if new_row != tcursor_row:
-                        scroll = scroll + (new_row - tcursor_row)
                     break
                 elif count > (state["cx"] + 1):
                     diff = count - (state["cx"] + 1)
                     tcursor_col = min(total_cols, len(wline) - diff)
                     new_row = tcursor_row + i
                     tcursor_row = min(usable_text_rows, new_row)
-                    if new_row != tcursor_row:
-                        scroll = scroll + (new_row - tcursor_row)
                     break
 
         tcursor_row_buffer += len(wrapped_lines)
 
     if len(visible_lines) >= usable_text_rows:
-        visible_line_start = 0 + scroll
+        visible_line_start = scroll
         visible_line_end = usable_text_rows + scroll
         visible_lines = visible_lines[visible_line_start:visible_line_end]
 
