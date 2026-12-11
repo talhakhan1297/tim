@@ -5,8 +5,15 @@ import string
 import unittest
 from unittest import mock
 
-from helpers import VISIBLE_ROW_RE, render_frame, reset_state
+import helpers
+from helpers import VISIBLE_ROW_RE, render_frame
 from state import Mode
+
+
+def reset_state(**overrides):
+    """Reset the state in INSERT mode, so the terminal cursor is on the Cursor."""
+    return helpers.reset_state(**{"mode": Mode.INSERT, **overrides})
+
 
 # Most tests use an 11 x 10 terminal:
 #   useable_text_cols = 10 (wrap width), usable_text_rows = 8
@@ -665,17 +672,17 @@ class TestWalkThroughFile(RenderCase):
 
 class TestCommandBar(RenderCase):
     def test_last_row_is_empty_when_no_command(self):
-        reset_state(lines=["hi"], command="")
+        reset_state(lines=["hi"], mode=Mode.COMMAND, command="")
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], "")
 
     def test_last_row_shows_command(self):
-        reset_state(lines=["hi"], command=":wq")
+        reset_state(lines=["hi"], mode=Mode.COMMAND, command=":wq")
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], ":wq")
 
     def test_long_command_is_cut_to_text_width(self):
-        reset_state(lines=["hi"], command=":" + "x" * 30)
+        reset_state(lines=["hi"], mode=Mode.COMMAND, command=":" + "x" * 30)
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], (":" + "x" * 30)[:W])
 
@@ -688,11 +695,13 @@ class TestCommandBar(RenderCase):
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 1))
 
     def test_command_mode_cursor_after_command(self):
-        reset_state(lines=["hello"], cx=3, mode=Mode.COMMAND, command=":wq")
+        reset_state(lines=["hello"], cx=3, mode=Mode.COMMAND, command=":wq",
+                    command_cursor=3)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 4))
 
     def test_command_mode_cursor_with_long_command_stays_on_screen(self):
-        reset_state(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30)
+        reset_state(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30,
+                    command_cursor=31)
         row, col = render_frame(COLS, ROWS).cursor
         self.assertEqual(row, ROWS)
         self.assertLessEqual(col, COLS)
@@ -710,6 +719,36 @@ class TestCommandBar(RenderCase):
         self.assertEqual(state["scroll"], 15 - (H - 1))
         self.assertEqual(frame.row(H), "L15")
 
+
+class TestModesOnScreen(RenderCase):
+    def test_initial_state_is_command_mode_with_cursor_in_command_field(self):
+        helpers.reset_state(lines=["hello", "world"])
+        raw, _ = render_raw(COLS, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "")
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 1))
+
+    def test_insert_mode_command_field_shows_insert(self):
+        reset_state(lines=["hello"], mode=Mode.INSERT)
+        raw, _ = render_raw(40, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "-- INSERT --")
+
+    def test_insert_mode_shows_insert_not_the_command_text(self):
+        reset_state(lines=["hello"], mode=Mode.INSERT, command=":w", command_cursor=2)
+        raw, _ = render_raw(40, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "-- INSERT --")
+
+    def test_insert_is_cut_to_text_width(self):
+        reset_state(lines=["hello"], mode=Mode.INSERT)
+        raw, _ = render_raw(COLS, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "-- INSERT ")
+
+    def test_insert_mode_cursor_is_on_the_cursor(self):
+        reset_state(lines=["hello", "world"], cy=1, cx=2, mode=Mode.INSERT)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 3))
+
+    def test_command_mode_cursor_is_on_the_command_cursor(self):
+        reset_state(lines=["hello"], cx=4, mode=Mode.COMMAND, command=":wq", command_cursor=1)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 2))
 
 # ---------------------------------------------------------------------------
 # State changes and repeat renders

@@ -3,7 +3,7 @@ import os
 import sys
 
 from enum import Enum
-from state import state
+from state import Mode, state
 
 
 class ArrowKey(Enum):
@@ -29,9 +29,26 @@ def input_handler(file_descriptor: int):
     for key in decode_keys(utf8_decoder.decode(data)):
         if key == "\x03":  # Ctrl+C: quit without saving
             sys.exit(0)
-        if isinstance(key, ArrowKey):
-            move_cursor(key)
-            state["needs_redraw"] = True
+
+        if state["mode"] is Mode.COMMAND:
+            handle_command_mode_key(key)
+        else:
+            handle_insert_mode_key(key)
+
+
+def handle_command_mode_key(key):
+    if key == "i":  # Action: switch to INSERT mode
+        state["mode"] = Mode.INSERT
+        state["needs_redraw"] = True
+
+
+def handle_insert_mode_key(key):
+    if key == ESC:  # Action: switch to COMMAND mode
+        state["mode"] = Mode.COMMAND
+        state["needs_redraw"] = True
+    elif isinstance(key, ArrowKey):
+        move_cursor(key)
+        state["needs_redraw"] = True
 
 
 def decode_keys(text: str) -> list:

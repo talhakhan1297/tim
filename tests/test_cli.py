@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -32,7 +33,7 @@ class TestIssue4EmptyFile(TempDir):
         path = self.make_file("empty.txt", "")
         code, output, timed_out = run_in_pty(
             [sys.executable, MAIN_PATH, path],
-            keys=[RIGHT, LEFT, DOWN, UP, CTRL_C],
+            keys=[b"i", RIGHT, LEFT, DOWN, UP, CTRL_C],
         )
 
         self.assertFalse(timed_out, "editor did not quit")
@@ -123,30 +124,30 @@ class TestKeyReading(TempDir):
         self.assert_quit_cleanly(*self.run_tim([CTRL_C]))
 
     def test_q_no_longer_quits(self):
-        code, output, timed_out = self.run_tim([b"q", RIGHT, CTRL_C])
+        code, output, timed_out = self.run_tim([b"q", b"i", RIGHT, CTRL_C])
 
         self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 2), "keys after q were not handled")
 
     def test_several_keys_in_one_write_are_handled_in_order(self):
-        pasted = "qé".encode() + RIGHT + RIGHT + RIGHT
+        pasted = "qé".encode() + b"i" + RIGHT + RIGHT + RIGHT
         code, output, timed_out = self.run_tim([pasted, CTRL_C])
 
         self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 4))
 
     def test_ctrl_c_in_the_same_write_as_other_keys_quits(self):
-        self.assert_quit_cleanly(*self.run_tim([RIGHT + "é".encode() + CTRL_C + RIGHT]))
+        self.assert_quit_cleanly(*self.run_tim([b"i" + RIGHT + "é".encode() + CTRL_C + RIGHT]))
 
     def test_multi_byte_character_split_across_two_writes(self):
         first, second = "é".encode()[:1], "é".encode()[1:]
-        code, output, timed_out = self.run_tim([first, second + RIGHT, CTRL_C])
+        code, output, timed_out = self.run_tim([first, second + b"i" + RIGHT, CTRL_C])
 
         self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 2))
 
     def test_bare_esc_does_not_wait_for_more_keys(self):
-        code, output, timed_out = self.run_tim([ESC, RIGHT, CTRL_C])
+        code, output, timed_out = self.run_tim([ESC, b"i", RIGHT, CTRL_C])
 
         self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 2), "the key after Esc was swallowed")
@@ -167,10 +168,82 @@ class TestKeyReading(TempDir):
         }
         for name, sequence in unsupported.items():
             with self.subTest(name):
-                code, output, timed_out = self.run_tim([sequence + RIGHT, CTRL_C])
+                code, output, timed_out = self.run_tim([b"i", sequence + RIGHT, CTRL_C])
 
                 self.assert_quit_cleanly(code, output, timed_out)
                 self.assertEqual(last_cursor(output), (1, 2))
+
+
+ROWS = 24  # run_in_pty's default terminal height; the Command field is the last Row
+COMMAND_FIELD_RE = re.compile(rf"\x1b\[{ROWS};1H\x1b\[2K([^\x1b]*)")
+
+
+def last_command_field(output: str) -> str:
+    """What the last frame in a pty run's output wrote into the Command field."""
+    matches = COMMAND_FIELD_RE.findall(output)
+    if not matches:
+        raise AssertionError(f"no Command field in output: {output!r}")
+    return matches[-1]
+
+
+class TestModesAndActions(TempDir):
+    """tim starts in COMMAND mode; `i` and `Esc` are Actions that switch modes."""
+
+    def run_tim(self, keys, content="hello\nworld\n"):
+        path = self.make_file("modes.txt", content)
+        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, path], keys=keys)
+        self.assertFalse(timed_out, "editor did not quit")
+        self.assertNotIn("Traceback", output)
+        self.assertEqual(code, 0)
+        return output
+
+    def test_starts_in_command_mode_with_cursor_in_command_field(self):
+        output = self.run_tim([CTRL_C])
+
+        self.assertEqual(last_cursor(output), (ROWS, 1))
+        self.assertEqual(last_command_field(output), "")
+
+    def test_i_switches_to_insert_mode_with_cursor_on_the_cursor(self):
+        output = self.run_tim([b"i", CTRL_C])
+
+        self.assertEqual(last_cursor(output), (1, 1))
+
+    def test_arrow_keys_move_the_cursor_in_insert_mode(self):
+        output = self.run_tim([b"i", RIGHT, DOWN, RIGHT, CTRL_C])
+
+        self.assertEqual(last_cursor(output), (2, 3))
+
+    def test_arrow_keys_in_command_mode_do_not_move_the_cursor(self):
+        output = self.run_tim([RIGHT, DOWN, RIGHT, LEFT, UP, DOWN, b"i", CTRL_C])
+
+        self.assertEqual(last_cursor(output), (1, 1))
+
+    def test_esc_in_insert_mode_switches_to_command_mode(self):
+        # Esc and Ctrl+C go in separate writes: Esc must act without waiting
+        output = self.run_tim([b"i", RIGHT, ESC, CTRL_C])
+
+        self.assertEqual(last_cursor(output), (ROWS, 1))
+
+    def test_command_field_is_empty_after_esc(self):
+        output = self.run_tim([b"i", RIGHT, ESC, CTRL_C])
+
+        self.assertEqual(last_command_field(output), "")
+
+    def test_esc_in_command_mode_does_nothing(self):
+        output = self.run_tim([ESC, ESC, CTRL_C])
+
+        self.assertEqual(last_cursor(output), (ROWS, 1))
+        self.assertEqual(last_command_field(output), "")
+
+    def test_esc_pressed_twice_stays_in_command_mode(self):
+        output = self.run_tim([b"i", ESC, ESC, RIGHT, b"i", CTRL_C])
+
+        self.assertEqual(last_cursor(output), (1, 1), "Right moved the Cursor in COMMAND mode")
+
+    def test_back_in_insert_mode_the_cursor_is_where_it_was(self):
+        output = self.run_tim([b"i", DOWN, RIGHT, RIGHT, ESC, b"i", CTRL_C])
+
+        self.assertEqual(last_cursor(output), (2, 3))
 
 
 if __name__ == "__main__":
