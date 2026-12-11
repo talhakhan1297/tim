@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import TypedDict
 
 from text import Text
 
@@ -8,12 +9,22 @@ class Mode(Enum):
     COMMAND = 1
 
 
-state = {
+class State(TypedDict):
+    file_path: str
+    mode: Mode
+    text: Text  # the Lines of the file and the Cursor in them
+    command: str
+    command_cursor: int  # Command cursor location in the Command field (0-based)
+    scroll: int
+    needs_redraw: bool
+
+
+state: State = {
     "file_path": "",
     "mode": Mode.COMMAND,
-    "text": Text(),  # the Lines of the file and the Cursor in them
+    "text": Text(),
     "command": "",
-    "command_cursor": 0,  # Command cursor location in the Command field (0-based)
+    "command_cursor": 0,
     "scroll": 0,
     "needs_redraw": False
 }

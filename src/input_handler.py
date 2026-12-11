@@ -6,6 +6,7 @@ from enum import Enum
 
 import opened_file
 from state import Mode, state
+from text import Text
 
 
 class ArrowKey(Enum):
@@ -127,7 +128,7 @@ def handle_insert_mode_key(key) -> bool:
     return True
 
 
-def move_cursor(text, pressed_key: ArrowKey):
+def move_cursor(text: Text, pressed_key: ArrowKey):
     match pressed_key:
         case ArrowKey.RIGHT:
             text.move_right()
