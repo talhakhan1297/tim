@@ -2,9 +2,9 @@ import os
 import tempfile
 import unittest
 
-import helpers  # noqa: F401  (puts src/ on the path)
+from helpers import make_read_only  # also puts src/ on the path
 from data import opened_file
-from data.opened_file import RefusedFile
+from data.opened_file import RefusedFile, SaveFailed
 
 
 class FileCase(unittest.TestCase):
@@ -12,11 +12,10 @@ class FileCase(unittest.TestCase):
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        # a cleanup, not tearDown, so it runs after any cleanup a test adds
+        self.addCleanup(self._tmp.cleanup)
         self.tmp = self._tmp.name
         self.path = os.path.join(self.tmp, "file.txt")
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def load(self, content) -> list[str]:
         """Write `content` (bytes, or str as UTF-8) to the file and load it."""
@@ -68,6 +67,10 @@ class TestLoadRefusesPaths(FileCase):
             opened_file.load(self.tmp)
         self.assertEqual(str(refused.exception), "Not a file")
 
+    def test_file_that_is_not_utf8_text(self):
+        # 0xff never appears in UTF-8
+        self.assert_refused(b"ok\n\xff\n", "File is not UTF-8 text")
+
 
 class TestSave(FileCase):
     def test_lines_are_joined_without_a_final_newline(self):
@@ -90,6 +93,16 @@ class TestSave(FileCase):
         opened_file.save(self.path, self.load(content))
 
         self.assertEqual(self.file_on_disk(), content)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write to a read-only file")
+    def test_saving_into_a_read_only_file_raises_save_failed(self):
+        self.load(b"hello\n")
+        make_read_only(self, self.path)
+
+        with self.assertRaises(SaveFailed):
+            opened_file.save(self.path, ["changed"])
+
+        self.assertEqual(self.file_on_disk(), b"hello\n")
 
 
 if __name__ == "__main__":
