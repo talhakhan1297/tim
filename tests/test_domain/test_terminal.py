@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 import helpers  # noqa: F401  (puts src/ on the path)
-from data.terminal import Terminal
+from domain.terminal import Terminal
 
 ENTER_ALT_SCREEN = "\x1b[?1049h"
 CLEAR = "\x1b[2J"
@@ -104,7 +104,7 @@ class TestEnteringAndLeaving(TerminalCase):
             with self.terminal():
                 self.assert_written(ENTER_ALT_SCREEN + CLEAR)
                 # from here on (until the test ends) restoring the attributes fails
-                self.enterContext(mock.patch("data.terminal.termios.tcsetattr", side_effect=termios.error))
+                self.enterContext(mock.patch("domain.terminal.terminal.termios.tcsetattr", side_effect=termios.error))
 
         self.assertEqual(signal.getsignal(signal.SIGWINCH), handler_before)
         self.assert_written(EXIT_ALT_SCREEN + SHOW_CURSOR)
@@ -120,7 +120,7 @@ class TestEnteringAndLeaving(TerminalCase):
 
     def test_a_failure_installing_the_resize_handler_restores_the_terminal(self):
         # e.g. signal handlers can only be installed from the main thread
-        with mock.patch("data.terminal.signal.signal", side_effect=ValueError):
+        with mock.patch("domain.terminal.terminal.signal.signal", side_effect=ValueError):
             with self.assertRaises(ValueError):
                 with self.terminal():
                     self.fail("the with block should not run")
@@ -172,15 +172,14 @@ class RecordingOut:
 
 class TestReadingKeyPresses(TerminalCase):
 
-    def test_waiting_with_no_key_press_times_out(self):
+    def test_reading_with_no_key_press_gives_no_bytes_after_a_short_wait(self):
         with self.terminal() as terminal:
-            self.assertFalse(terminal.wait_for_key_press(0.01))
+            self.assertEqual(terminal.read_bytes(), b"")
 
-    def test_a_key_press_is_waited_for_and_read_as_bytes(self):
+    def test_a_key_press_is_read_as_bytes(self):
         with self.terminal() as terminal:
             os.write(self.master, b"a\x1b[A")
 
-            self.assertTrue(terminal.wait_for_key_press(1))
             self.assertEqual(terminal.read_bytes(), b"a\x1b[A")
 
 
@@ -193,12 +192,13 @@ class TestSize(TerminalCase):
 
 class TestResized(TerminalCase):
 
-    def test_resized_is_set_when_the_terminal_is_resized(self):
+    def test_was_resized_is_true_once_after_a_resize(self):
         with self.terminal() as terminal:
-            self.assertFalse(terminal.resized)
+            self.assertFalse(terminal.was_resized())
             signal.raise_signal(signal.SIGWINCH)
 
-            self.assertTrue(terminal.resized)
+            self.assertTrue(terminal.was_resized())
+            self.assertFalse(terminal.was_resized())
 
     def test_leaving_puts_back_the_previous_resize_handler(self):
         handler_before = signal.getsignal(signal.SIGWINCH)

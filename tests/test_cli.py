@@ -50,16 +50,16 @@ class TestIssue9BadArguments(TimCase):
         self.assert_rejected([sys.executable, MAIN_PATH, SRC_DIR], "[ERROR] Not a file")
 
     def test_refused_file_content(self):
-        # which characters are refused is tested in test_characters.py
+        # which characters are refused is tested in test_support.py
         path = self.make_file("refused.txt", b"ok\na\tb\n")
         self.assert_rejected([sys.executable, MAIN_PATH, path],
-                             "[ERROR] Tabs are not supported (line 2)")
+                             "[ERROR] File has unsupported characters")
 
     def test_combining_mark_is_refused(self):
         # "e" followed by a combining acute accent: the accent takes zero columns
         path = self.make_file("accent.txt", "ok\ncafé\n".encode())
         self.assert_rejected([sys.executable, MAIN_PATH, path],
-                             "[ERROR] Zero-width characters are not supported (line 2)")
+                             "[ERROR] File has unsupported characters")
 
     def test_file_that_is_not_utf8_text_is_refused(self):
         # 0xff never appears in UTF-8
@@ -87,8 +87,9 @@ class TestTerminalIsRestored(TimCase):
         # run tim with key handling broken, so the first key raises
         program = (f"import sys; sys.path.insert(0, {SRC_DIR!r}); sys.argv = ['main.py', {path!r}]\n"
                    "import main\n"
-                   "def broken(self, key): raise RuntimeError('broken key handling')\n"
-                   "main.Editor.handle = broken\n"
+                   "from presentation.editor.editor_cubit import EditorCubit\n"
+                   "def broken(self, input): raise RuntimeError('broken key handling')\n"
+                   "EditorCubit._on_input = broken\n"
                    "main.main()\n")
         code, output, timed_out = run_in_pty([sys.executable, "-c", program], keys=[b"x"])
 
@@ -252,6 +253,7 @@ class TestCommands(TimCase):
 
         # still running after :wq: "x" reached the cleared Command field, Ctrl+C quit
         self.assert_quit_cleanly(code, output, timed_out)
+        self.assertIn("[ERROR] Permission denied", output)
         self.assertEqual(last_command_field(output), "x")
         self.assertEqual(self.file_on_disk(), b"hello\nworld\n")
 

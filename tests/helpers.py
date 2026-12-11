@@ -19,33 +19,47 @@ TIM_PATH = os.path.join(REPO_ROOT, "tim")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from domain.command_field import CommandField  # noqa: E402
-from domain.editor import Editor, Mode  # noqa: E402
-from domain.text import Text  # noqa: E402
-from presentation.screen import Screen  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
+
+from domain.text import Position  # noqa: E402
+from presentation.editor import EditorCubit, EditorState, Mode, frame  # noqa: E402
 
 
-def make_editor(lines=None, cy=0, cx=0, mode=Mode.COMMAND, command_field=None, save=None) -> Editor:
-    """
-    An Editor on a Text of `lines` with the Cursor at (cy, cx), in `mode`,
-    holding `command_field` (default: empty). `save` defaults to one that
-    always succeeds and writes nothing.
-    """
-    text = Text([""] if lines is None else lines, cy, cx)
-    editor = Editor(text, save or (lambda lines: True))
-    editor.mode = mode
-    if command_field is not None:
-        editor.command_field = command_field
-    return editor
+@dataclass
+class Draft:
+    """A mutable stand-in for an EditorState, so screen tests can move the Cursor between frames."""
+    lines: list
+    cy: int = 0
+    cx: int = 0
+    mode: Mode = Mode.COMMAND
+    command: str = ""
+    command_cursor: int = 0
 
 
-def make_command_field(text, cursor=None):
-    """A CommandField holding `text`, with the Command cursor at `cursor` (default: the end)."""
-    field = CommandField()
-    field.insert(text)
-    for _ in range(len(text) - (len(text) if cursor is None else cursor)):
-        field.move_left()
-    return field
+def make_editor(lines=None, cy=0, cx=0, mode=Mode.COMMAND, command_field=None) -> Draft:
+    """A Draft of `lines` with the Cursor at (cy, cx), in `mode`, holding `command_field` (text, cursor)."""
+    command, command_cursor = command_field or ("", 0)
+    return Draft([""] if lines is None else lines, cy, cx, mode, command, command_cursor)
+
+
+def make_command_field(text, cursor=None) -> tuple[str, int]:
+    """A Command field holding `text`, with the Command cursor at `cursor` (default: the end)."""
+    return text, len(text) if cursor is None else cursor
+
+
+class Screen:
+    """Draws Drafts as the cubit and view do, keeping the Scroll between frames."""
+
+    def __init__(self, scroll=0):
+        self.scroll = scroll
+
+    def frame(self, editor: Draft, total_cols: int, total_rows: int) -> str:
+        state = EditorState("", list(editor.lines), Position(editor.cy, editor.cx), editor.mode,
+                            editor.command, editor.command_cursor, self.scroll, (total_cols, total_rows))
+        cubit = EditorCubit(state, inputs=None, files=None, on_change=lambda state: None)
+        cubit.emit(state)  # the cubit keeps the Cursor in view on every change
+        self.scroll = cubit.state.scroll
+        return frame(cubit.state)
 
 
 ROW_RE = re.compile(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)")
@@ -69,7 +83,7 @@ class Frame:
         return self.rows.get(n, "")
 
 
-def render_frame(screen: Screen, editor: Editor, cols: int, rows: int) -> Frame:
+def render_frame(screen: Screen, editor: Draft, cols: int, rows: int) -> Frame:
     """Draw `editor` on `screen` for a terminal of cols x rows and parse the frame."""
     return Frame(screen.frame(editor, cols, rows), usable_text_rows=rows - 2)
 

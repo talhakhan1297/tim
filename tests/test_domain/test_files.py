@@ -3,8 +3,7 @@ import tempfile
 import unittest
 
 from helpers import make_read_only  # also puts src/ on the path
-from data import opened_file
-from data.opened_file import RefusedFile, SaveFailed
+from domain.files import Files, RefusedFile, SaveFailed
 
 
 class FileCase(unittest.TestCase):
@@ -23,7 +22,7 @@ class FileCase(unittest.TestCase):
             content = content.encode()
         with open(self.path, "wb") as file:
             file.write(content)
-        return opened_file.load(self.path)
+        return Files.load(self.path)
 
     def assert_refused(self, content, message):
         with self.assertRaises(RefusedFile) as refused:
@@ -51,46 +50,49 @@ class TestLoadLines(FileCase):
     def test_empty_lines_are_kept(self):
         self.assertEqual(self.load(b"\n\nx\n"), ["", "", "x"])
 
-    def test_characters_are_not_checked(self):
-        # which characters a Line may hold is a domain rule: see test_characters.py
-        self.assertEqual(self.load("a\tb\n日\n".encode()), ["a\tb", "日"])
+    def test_narrow_non_ascii_characters_are_kept(self):
+        self.assertEqual(self.load("café\nnaïve\n"), ["café", "naïve"])
 
 
 class TestLoadRefusesPaths(FileCase):
     def test_file_does_not_exist(self):
         with self.assertRaises(RefusedFile) as refused:
-            opened_file.load(os.path.join(self.tmp, "missing.txt"))
+            Files.load(os.path.join(self.tmp, "missing.txt"))
         self.assertEqual(str(refused.exception), "File doesn't exist")
 
     def test_directory_instead_of_file(self):
         with self.assertRaises(RefusedFile) as refused:
-            opened_file.load(self.tmp)
+            Files.load(self.tmp)
         self.assertEqual(str(refused.exception), "Not a file")
 
     def test_file_that_is_not_utf8_text(self):
         # 0xff never appears in UTF-8
         self.assert_refused(b"ok\n\xff\n", "File is not UTF-8 text")
 
+    def test_file_with_unsupported_characters(self):
+        # which characters are unsupported is tested in test_support.py
+        self.assert_refused("ok\na\tb\n", "File has unsupported characters")
+
 
 class TestSave(FileCase):
     def test_lines_are_joined_without_a_final_newline(self):
-        opened_file.save(self.path, ["hello", "world"])
+        Files.save(self.path, ["hello", "world"])
 
         self.assertEqual(self.file_on_disk(), b"hello\nworld")
 
     def test_one_empty_line_saves_an_empty_file(self):
-        opened_file.save(self.path, [""])
+        Files.save(self.path, [""])
 
         self.assertEqual(self.file_on_disk(), b"")
 
     def test_crlf_file_saves_with_newlines(self):
-        opened_file.save(self.path, self.load(b"ab\r\ncd\r\n"))
+        Files.save(self.path, self.load(b"ab\r\ncd\r\n"))
 
         self.assertEqual(self.file_on_disk(), b"ab\ncd")
 
     def test_round_trip_of_a_file_without_a_final_newline_is_unchanged(self):
         content = "café\n\nnaïve".encode()
-        opened_file.save(self.path, self.load(content))
+        Files.save(self.path, self.load(content))
 
         self.assertEqual(self.file_on_disk(), content)
 
@@ -99,9 +101,10 @@ class TestSave(FileCase):
         self.load(b"hello\n")
         make_read_only(self, self.path)
 
-        with self.assertRaises(SaveFailed):
-            opened_file.save(self.path, ["changed"])
+        with self.assertRaises(SaveFailed) as failed:
+            Files.save(self.path, ["changed"])
 
+        self.assertEqual(str(failed.exception), "Permission denied")
         self.assertEqual(self.file_on_disk(), b"hello\n")
 
 
