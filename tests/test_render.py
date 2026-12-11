@@ -5,8 +5,15 @@ import string
 import unittest
 from unittest import mock
 
-from helpers import VISIBLE_ROW_RE, render_frame, reset_state
+import helpers
+from helpers import VISIBLE_ROW_RE, render_frame
 from state import Mode
+
+
+def reset_state_in_insert_mode(**overrides):
+    """Reset the state in INSERT mode, so the terminal cursor is on the Cursor."""
+    return helpers.reset_state(**{"mode": Mode.INSERT, **overrides})
+
 
 # Most tests use an 11 x 10 terminal:
 #   useable_text_cols = 10 (wrap width), usable_text_rows = 8
@@ -18,7 +25,7 @@ class TestIssue1ScrollAppliedSameFrame(unittest.TestCase):
 
     def test_moving_down_past_bottom_scrolls_immediately(self):
         # 21 x 22 terminal -> 20 usable text rows
-        state = reset_state(lines=[f"line{i}" for i in range(100)])
+        state = reset_state_in_insert_mode(lines=[f"line{i}" for i in range(100)])
 
         for cy in range(21):  # press Down 20 times, rendering after each
             state["cy"] = cy
@@ -35,7 +42,7 @@ class TestIssue2CursorOnWrappedLineWithoutScroll(unittest.TestCase):
 
     def test_cursor_in_second_segment_of_two_row_line(self):
         # "a"*15 wraps into rows 1-2; cx=12 is the 3rd char of row 2
-        state = reset_state(lines=["a" * 15], cx=12)
+        state = reset_state_in_insert_mode(lines=["a" * 15], cx=12)
         frame = render_frame(COLS, ROWS)
 
         self.assertEqual(frame.cursor, (2, 3))
@@ -43,7 +50,7 @@ class TestIssue2CursorOnWrappedLineWithoutScroll(unittest.TestCase):
 
     def test_cursor_in_first_segment_of_three_row_line(self):
         # "a"*25 wraps into rows 1-3; cx=0 is row 1, col 1
-        state = reset_state(lines=["a" * 25], cx=0)
+        state = reset_state_in_insert_mode(lines=["a" * 25], cx=0)
         frame = render_frame(COLS, ROWS)
 
         self.assertEqual(frame.cursor, (1, 1))
@@ -55,7 +62,7 @@ class TestIssue3ScrollUpOntoWrappedLine(unittest.TestCase):
 
     def setUp(self):
         # line 0 wraps into 3 rows (visual rows 0-2); lines 1.. are short
-        self.state = reset_state(
+        self.state = reset_state_in_insert_mode(
             lines=["a" * 25] + [f"L{i}" for i in range(1, 21)],
             cy=1, cx=0, scroll=3,  # top of screen is line 1
         )
@@ -101,7 +108,7 @@ def render_raw(cols: int, rows: int):
 
 
 def all_rows(raw: str) -> dict:
-    """Every row render() clears and writes to, including the two command-bar rows."""
+    """Every row render() clears and writes to, including the separator Row and the Command field."""
     return {int(row): text for row, text in VISIBLE_ROW_RE.findall(raw)}
 
 
@@ -153,7 +160,7 @@ class RenderCase(unittest.TestCase):
 
 class TestOutputStructure(RenderCase):
     def setUp(self):
-        reset_state(lines=["hello", "world"])
+        reset_state_in_insert_mode(lines=["hello", "world"])
 
     def test_starts_by_hiding_cursor_and_moving_home(self):
         raw, _ = render_raw(COLS, ROWS)
@@ -184,7 +191,7 @@ class TestOutputStructure(RenderCase):
         self.assertEqual(all_rows(raw)[ROWS - 1], "_" * W)
 
     def test_no_row_is_wider_than_the_text_width(self):
-        reset_state(lines=["x" * 57, "", "y" * 10, "z" * 11])
+        reset_state_in_insert_mode(lines=["x" * 57, "", "y" * 10, "z" * 11])
         raw, _ = render_raw(COLS, ROWS)
         for row, text in all_rows(raw).items():
             self.assertLessEqual(len(text), W, f"row {row}: {text!r}")
@@ -192,7 +199,7 @@ class TestOutputStructure(RenderCase):
     def test_different_terminal_sizes(self):
         for cols, rows in [(2, 3), (5, 4), (11, 10), (80, 24), (200, 60)]:
             with self.subTest(cols=cols, rows=rows):
-                reset_state(lines=["hello world, this is tim"] * 3)
+                reset_state_in_insert_mode(lines=["hello world, this is tim"] * 3)
                 raw, _ = render_raw(cols, rows)
                 rows_written = all_rows(raw)
                 self.assertEqual(sorted(rows_written), list(range(1, rows + 1)))
@@ -205,7 +212,7 @@ class TestOutputStructure(RenderCase):
 
 class TestTinyTerminal(RenderCase):
     def setUp(self):
-        self.state = reset_state(lines=["hello", "world"], cy=1, cx=2, scroll=0)
+        self.state = reset_state_in_insert_mode(lines=["hello", "world"], cy=1, cx=2, scroll=0)
 
     def assert_only_clears(self, cols, rows):
         raw, out = render_raw(cols, rows)
@@ -244,51 +251,51 @@ class TestTinyTerminal(RenderCase):
 
 class TestTextContent(RenderCase):
     def test_no_lines(self):
-        reset_state(lines=[])
+        reset_state_in_insert_mode(lines=[])
         frame = render_frame(COLS, ROWS)
         self.assertEqual([frame.row(i) for i in range(1, H + 1)], [""] * H)
         self.assertEqual(frame.cursor, (1, 1))
 
     def test_single_empty_line(self):
-        reset_state(lines=[""])
+        reset_state_in_insert_mode(lines=[""])
         frame = render_frame(COLS, ROWS)
         self.assertEqual([frame.row(i) for i in range(1, H + 1)], [""] * H)
         self.assertEqual(frame.cursor, (1, 1))
 
     def test_short_lines_fill_top_rows_and_rest_are_blank(self):
         lines = ["one", "two", "three"]
-        reset_state(lines=lines)
+        reset_state_in_insert_mode(lines=lines)
         frame = render_frame(COLS, ROWS)
         self.assert_view_matches_scroll(frame, lines, W, H, 0)
 
     def test_empty_line_in_middle_is_a_blank_row(self):
         lines = ["one", "", "three"]
-        reset_state(lines=lines)
+        reset_state_in_insert_mode(lines=lines)
         frame = render_frame(COLS, ROWS)
         self.assertEqual(frame.row(2), "")
         self.assertEqual(frame.row(3), "three")
 
     def test_exactly_one_screen_of_lines(self):
         lines = [f"L{i}" for i in range(H)]
-        reset_state(lines=lines)
+        reset_state_in_insert_mode(lines=lines)
         frame = render_frame(COLS, ROWS)
         self.assert_view_matches_scroll(frame, lines, W, H, 0)
 
     def test_more_lines_than_screen_shows_only_first_screen(self):
         lines = [f"L{i}" for i in range(H + 5)]
-        reset_state(lines=lines)
+        reset_state_in_insert_mode(lines=lines)
         frame = render_frame(COLS, ROWS)
         self.assert_view_matches_scroll(frame, lines, W, H, 0)
         self.assertNotIn(f"L{H}", frame.raw)
 
     def test_line_exactly_text_width_does_not_wrap(self):
-        reset_state(lines=["a" * W, "next"])
+        reset_state_in_insert_mode(lines=["a" * W, "next"])
         frame = render_frame(COLS, ROWS)
         self.assertEqual(frame.row(1), "a" * W)
         self.assertEqual(frame.row(2), "next")
 
     def test_line_one_longer_than_text_width_wraps(self):
-        reset_state(lines=["a" * W + "b", "next"])
+        reset_state_in_insert_mode(lines=["a" * W + "b", "next"])
         frame = render_frame(COLS, ROWS)
         self.assertEqual(frame.row(1), "a" * W)
         self.assertEqual(frame.row(2), "b")
@@ -296,19 +303,19 @@ class TestTextContent(RenderCase):
 
     def test_wrapped_lines_push_later_lines_down(self):
         lines = ["x" * 25, "short", "y" * 12]
-        reset_state(lines=lines)
+        reset_state_in_insert_mode(lines=lines)
         frame = render_frame(COLS, ROWS)
         self.assert_view_matches_scroll(frame, lines, W, H, 0)
 
     def test_spaces_are_kept(self):
-        reset_state(lines=["  indented", "trailing  ", "a  b"])
+        reset_state_in_insert_mode(lines=["  indented", "trailing  ", "a  b"])
         frame = render_frame(COLS, ROWS)
         self.assertEqual(frame.row(1), "  indented")
         self.assertEqual(frame.row(2), "trailing  ")
         self.assertEqual(frame.row(3), "a  b")
 
     def test_width_one_puts_each_character_on_its_own_row(self):
-        reset_state(lines=["abc", "d"])
+        reset_state_in_insert_mode(lines=["abc", "d"])
         frame = render_frame(2, 10)  # width 1, 8 text rows
         self.assertEqual([frame.row(i) for i in range(1, 5)], ["a", "b", "c", "d"])
 
@@ -319,71 +326,125 @@ class TestTextContent(RenderCase):
 
 class TestCursorPosition(RenderCase):
     def test_top_left(self):
-        reset_state(lines=["hello"], cy=0, cx=0)
+        reset_state_in_insert_mode(lines=["hello"], cy=0, cx=0)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (1, 1))
 
     def test_middle_of_line(self):
-        reset_state(lines=["hello"], cy=0, cx=2)
+        reset_state_in_insert_mode(lines=["hello"], cy=0, cx=2)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (1, 3))
 
     def test_last_character_of_line(self):
-        reset_state(lines=["hello"], cy=0, cx=4)
+        reset_state_in_insert_mode(lines=["hello"], cy=0, cx=4)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (1, 5))
 
     def test_later_line(self):
-        reset_state(lines=["a", "b", "c", "dddd"], cy=3, cx=2)
+        reset_state_in_insert_mode(lines=["a", "b", "c", "dddd"], cy=3, cx=2)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (4, 3))
 
     def test_empty_line(self):
-        reset_state(lines=["abc", "", "def"], cy=1, cx=0)
+        reset_state_in_insert_mode(lines=["abc", "", "def"], cy=1, cx=0)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 1))
 
     def test_last_line_of_screen(self):
-        reset_state(lines=[f"L{i}" for i in range(H)], cy=H - 1, cx=1)
+        reset_state_in_insert_mode(lines=[f"L{i}" for i in range(H)], cy=H - 1, cx=1)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (H, 2))
 
     def test_line_below_a_wrapped_line(self):
         # line 0 takes rows 1-2, so line 1 is on row 3
-        reset_state(lines=["a" * 15, "bcd"], cy=1, cx=1)
+        reset_state_in_insert_mode(lines=["a" * 15, "bcd"], cy=1, cx=1)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (3, 2))
 
     def test_line_below_several_wrapped_lines(self):
         # rows: 1-3 line 0, 4 line 1, 5-6 line 2, 7 line 3
-        reset_state(lines=["a" * 25, "", "b" * 11, "cd"], cy=3, cx=1)
+        reset_state_in_insert_mode(lines=["a" * 25, "", "b" * 11, "cd"], cy=3, cx=1)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (7, 2))
 
     def test_last_column_of_first_piece(self):
-        reset_state(lines=["a" * 20], cy=0, cx=W - 1)
+        reset_state_in_insert_mode(lines=["a" * 20], cy=0, cx=W - 1)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (1, W))
 
     def test_first_column_of_second_piece(self):
         lines = ["a" * 20]
-        state = reset_state(lines=lines, cy=0, cx=W)
+        state = reset_state_in_insert_mode(lines=lines, cy=0, cx=W)
         frame = render_frame(COLS, ROWS)
         self.assertEqual(frame.cursor, (2, 1))
         self.assertEqual(state["scroll"], 0)
 
     def test_last_character_of_wrapped_line(self):
-        reset_state(lines=["a" * 20], cy=0, cx=19)
+        reset_state_in_insert_mode(lines=["a" * 20], cy=0, cx=19)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (2, W))
 
     def test_last_character_of_short_last_piece(self):
         # "a"*23 -> pieces of 10, 10, 3
-        reset_state(lines=["a" * 23], cy=0, cx=22)
+        reset_state_in_insert_mode(lines=["a" * 23], cy=0, cx=22)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (3, 3))
 
     def test_every_position_in_a_wrapped_line_without_scroll(self):
         lines = make_lines([3, 27, 5])
         for cx in range(0, len(lines[1]), 4):
             with self.subTest(cx=cx):
-                state = reset_state(lines=lines, cy=1, cx=cx)
+                state = reset_state_in_insert_mode(lines=lines, cy=1, cx=cx)
                 frame = render_frame(COLS, ROWS)
                 self.assert_cursor_on_char(frame, lines, 1, cx, W, H)
                 self.assertEqual(state["scroll"], 0)
 
     def test_width_one(self):
-        reset_state(lines=["abc"], cy=0, cx=2)
+        reset_state_in_insert_mode(lines=["abc"], cy=0, cx=2)
         self.assertEqual(render_frame(2, 10).cursor, (3, 1))
+
+
+class TestCursorPastEndOfLine(RenderCase):
+    """In INSERT mode the Cursor can sit one position past a Line's last character."""
+
+    def test_line_that_fills_its_row_puts_cursor_in_the_last_terminal_column(self):
+        # "a"*10 fills row 1 exactly; the Cursor past it stays on row 1, column 11
+        reset_state_in_insert_mode(lines=["a" * W, "next"], cy=0, cx=W)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (1, COLS))
+
+    def test_wrapped_line_that_fills_its_last_row(self):
+        # "a"*20 takes rows 1-2 exactly; the Cursor past it is on row 2, not row 3
+        reset_state_in_insert_mode(lines=["a" * 20, "next"], cy=0, cx=20)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, COLS))
+
+    def test_full_row_line_below_other_lines(self):
+        # rows: 1 "x", 2-3 line 1 (fills both rows), 4 "next"
+        reset_state_in_insert_mode(lines=["x", "b" * 20, "next"], cy=1, cx=20)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (3, COLS))
+
+    def test_short_line(self):
+        reset_state_in_insert_mode(lines=["hello"], cy=0, cx=5)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (1, 6))
+
+    def test_wrapped_line_with_short_last_row(self):
+        # "a"*15 -> rows of 10 and 5; past the end is row 2, column 6
+        reset_state_in_insert_mode(lines=["a" * 15], cy=0, cx=15)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 6))
+
+    def test_empty_line(self):
+        reset_state_in_insert_mode(lines=["abc", ""], cy=1, cx=0)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 1))
+
+    def test_width_one(self):
+        # each character fills its own row; past the end stays on the last one
+        reset_state_in_insert_mode(lines=["abc"], cy=0, cx=3)
+        self.assertEqual(render_frame(2, 10).cursor, (3, 2))
+
+    def test_full_row_line_on_the_bottom_row_does_not_scroll(self):
+        # 7 one-row lines, then a full line on row 8, the last text row
+        lines = [f"L{i}" for i in range(H - 1)] + ["c" * W]
+        state = reset_state_in_insert_mode(lines=lines, cy=H - 1, cx=W)
+        frame = render_frame(COLS, ROWS)
+        self.assertEqual(frame.cursor, (H, COLS))
+        self.assertEqual(state["scroll"], 0)
+
+    def test_full_row_line_taller_than_the_screen(self):
+        # 100 chars -> 10 full rows on an 8-row text area; the last row is shown
+        lines = make_lines([100])
+        state = reset_state_in_insert_mode(lines=lines, cy=0, cx=100)
+        frame = render_frame(COLS, ROWS)
+        self.assertEqual(frame.cursor, (H, COLS))
+        self.assertEqual(state["scroll"], 2)
+        self.assertEqual(frame.row(H), lines[0][90:])
 
 
 # ---------------------------------------------------------------------------
@@ -393,13 +454,13 @@ class TestCursorPosition(RenderCase):
 class TestScrollDown(RenderCase):
     def setUp(self):
         self.lines = [f"L{i}" for i in range(20)]
-        self.state = reset_state(lines=self.lines)
+        self.state = reset_state_in_insert_mode(lines=self.lines)
 
     def test_short_file_never_scrolls(self):
         lines = [f"L{i}" for i in range(H)]
         for cy in range(H):
             with self.subTest(cy=cy):
-                state = reset_state(lines=lines, cy=cy)
+                state = reset_state_in_insert_mode(lines=lines, cy=cy)
                 frame = render_frame(COLS, ROWS)
                 self.assertEqual(state["scroll"], 0)
                 self.assertEqual(frame.cursor, (cy + 1, 1))
@@ -454,7 +515,7 @@ class TestScrollDown(RenderCase):
     def test_down_onto_wrapped_line_shows_all_of_it(self):
         # line H takes 3 screen rows (H, H+1, H+2 in the whole file)
         lines = [f"L{i}" for i in range(H)] + ["a" * 25] + ["after"] * 5
-        state = reset_state(lines=lines, cy=H, cx=0, scroll=0)
+        state = reset_state_in_insert_mode(lines=lines, cy=H, cx=0, scroll=0)
         frame = render_frame(COLS, ROWS)
         self.assertEqual(state["scroll"], 3)
         self.assertEqual(frame.row(H - 2), "a" * 10)
@@ -463,13 +524,13 @@ class TestScrollDown(RenderCase):
 
     def test_down_onto_wrapped_line_cursor_in_last_piece(self):
         lines = [f"L{i}" for i in range(H)] + ["a" * 25] + ["after"] * 5
-        reset_state(lines=lines, cy=H, cx=22, scroll=0)
+        reset_state_in_insert_mode(lines=lines, cy=H, cx=22, scroll=0)
         frame = render_frame(COLS, ROWS)
         self.assertEqual(frame.cursor, (H, 3))
 
     def test_down_from_wrapped_line_to_next_line(self):
         lines = [f"L{i}" for i in range(H)] + ["a" * 25] + ["after"] * 5
-        state = reset_state(lines=lines, cy=H, cx=0, scroll=0)
+        state = reset_state_in_insert_mode(lines=lines, cy=H, cx=0, scroll=0)
         render_frame(COLS, ROWS)
         state["cy"] = H + 1
         frame = render_frame(COLS, ROWS)
@@ -485,7 +546,7 @@ class TestScrollDown(RenderCase):
 class TestScrollUp(RenderCase):
     def setUp(self):
         self.lines = [f"L{i}" for i in range(20)]
-        self.state = reset_state(lines=self.lines)
+        self.state = reset_state_in_insert_mode(lines=self.lines)
 
     def test_up_past_top_scrolls_by_one(self):
         self.state.update(scroll=5, cy=4)
@@ -538,7 +599,7 @@ class TestScrollUp(RenderCase):
 
     def test_up_onto_two_row_line(self):
         lines = ["L0", "b" * 15] + [f"L{i}" for i in range(2, 20)]
-        state = reset_state(lines=lines, cy=2, cx=0, scroll=3)  # line 2 on top
+        state = reset_state_in_insert_mode(lines=lines, cy=2, cx=0, scroll=3)  # line 2 on top
         state["cy"] = 1
         state["cx"] = 0
         frame = render_frame(COLS, ROWS)
@@ -557,7 +618,7 @@ class TestLineTallerThanScreen(RenderCase):
         self.lines = make_lines([100])
 
     def test_start_of_line_is_visible(self):
-        state = reset_state(lines=self.lines, cy=0, cx=0)
+        state = reset_state_in_insert_mode(lines=self.lines, cy=0, cx=0)
         frame = render_frame(COLS, ROWS)
         self.assert_cursor_on_char(frame, self.lines, 0, 0, W, H)
         self.assertEqual(frame.cursor, (1, 1))
@@ -566,7 +627,7 @@ class TestLineTallerThanScreen(RenderCase):
     def test_every_position_has_cursor_on_its_character(self):
         for cx in range(0, 100, 7):
             with self.subTest(cx=cx):
-                state = reset_state(lines=self.lines, cy=0, cx=cx)
+                state = reset_state_in_insert_mode(lines=self.lines, cy=0, cx=cx)
                 frame = render_frame(COLS, ROWS)
                 self.assert_cursor_on_char(frame, self.lines, 0, cx, W, H)
                 self.assert_view_matches_scroll(frame, self.lines, W, H, state["scroll"])
@@ -579,7 +640,7 @@ class TestLineTallerThanScreen(RenderCase):
 class TestResize(RenderCase):
     def test_terminal_shrinks_cursor_stays_visible(self):
         lines = [f"L{i}" for i in range(20)]
-        state = reset_state(lines=lines, cy=10)
+        state = reset_state_in_insert_mode(lines=lines, cy=10)
         render_frame(11, 22)  # 20 text rows, no scroll
         self.assertEqual(state["scroll"], 0)
 
@@ -590,7 +651,7 @@ class TestResize(RenderCase):
 
     def test_terminal_grows_until_file_fits(self):
         lines = [f"L{i}" for i in range(12)]
-        state = reset_state(lines=lines, cy=11)
+        state = reset_state_in_insert_mode(lines=lines, cy=11)
         render_frame(COLS, ROWS)
         self.assertGreater(state["scroll"], 0)
 
@@ -601,7 +662,7 @@ class TestResize(RenderCase):
 
     def test_stale_scroll_with_short_file(self):
         lines = ["a", "b", "c"]
-        state = reset_state(lines=lines, cy=0, scroll=3)
+        state = reset_state_in_insert_mode(lines=lines, cy=0, scroll=3)
         frame = render_frame(COLS, ROWS)
         self.assertEqual(frame.row(1), "a")
         self.assertEqual(frame.cursor, (1, 1))
@@ -609,7 +670,7 @@ class TestResize(RenderCase):
 
     def test_terminal_narrows_and_line_starts_wrapping(self):
         lines = ["a" * 15, "bc"]
-        state = reset_state(lines=lines, cy=1, cx=1)
+        state = reset_state_in_insert_mode(lines=lines, cy=1, cx=1)
         self.assertEqual(render_frame(30, ROWS).cursor, (2, 2))
 
         frame = render_frame(COLS, ROWS)  # width 10: line 0 now takes 2 rows
@@ -627,7 +688,7 @@ class TestWalkThroughFile(RenderCase):
     def walk(self, cols, rows, cx_for):
         width, height = cols - 1, rows - 2
         lines = make_lines(self.LENGTHS)
-        state = reset_state(lines=lines)
+        state = reset_state_in_insert_mode(lines=lines)
         order = list(range(len(lines))) + list(range(len(lines) - 2, -1, -1))
 
         # stops at the first wrong step: once the view is off, later steps say nothing new
@@ -660,56 +721,101 @@ class TestWalkThroughFile(RenderCase):
 
 
 # ---------------------------------------------------------------------------
-# Command bar and command mode
+# Command field and COMMAND mode
 # ---------------------------------------------------------------------------
 
-class TestCommandBar(RenderCase):
+class TestCommandField(RenderCase):
     def test_last_row_is_empty_when_no_command(self):
-        reset_state(lines=["hi"], command="")
+        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND, command="")
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], "")
 
     def test_last_row_shows_command(self):
-        reset_state(lines=["hi"], command=":wq")
+        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND, command=":wq")
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], ":wq")
 
     def test_long_command_is_cut_to_text_width(self):
-        reset_state(lines=["hi"], command=":" + "x" * 30)
+        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND, command=":" + "x" * 30)
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], (":" + "x" * 30)[:W])
 
     def test_insert_mode_cursor_stays_in_text_even_with_a_command(self):
-        reset_state(lines=["hello"], cx=3, mode=Mode.INSERT, command=":w")
+        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.INSERT, command=":w")
         self.assertEqual(render_frame(COLS, ROWS).cursor, (1, 4))
 
     def test_command_mode_empty_command_cursor(self):
-        reset_state(lines=["hello"], cx=3, mode=Mode.COMMAND, command="")
+        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.COMMAND, command="")
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 1))
 
     def test_command_mode_cursor_after_command(self):
-        reset_state(lines=["hello"], cx=3, mode=Mode.COMMAND, command=":wq")
+        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.COMMAND, command=":wq",
+                    command_cursor=3)
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 4))
 
     def test_command_mode_cursor_with_long_command_stays_on_screen(self):
-        reset_state(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30)
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30,
+                    command_cursor=31)
         row, col = render_frame(COLS, ROWS).cursor
         self.assertEqual(row, ROWS)
         self.assertLessEqual(col, COLS)
 
+    def test_command_cursor_column_is_command_cursor_plus_one(self):
+        command = ":" + "x" * (W - 1)
+        for position in range(len(command) + 1):
+            with self.subTest(position=position):
+                reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND, command=command,
+                            command_cursor=position)
+                self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, position + 1))
+
+    def test_command_cursor_past_the_screen_is_kept_in_the_last_column(self):
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30,
+                    command_cursor=31)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, COLS))
+
     def test_command_mode_still_draws_text(self):
         lines = ["one", "two"]
-        reset_state(lines=lines, mode=Mode.COMMAND, command=":q")
+        reset_state_in_insert_mode(lines=lines, mode=Mode.COMMAND, command=":q")
         frame = render_frame(COLS, ROWS)
         self.assert_view_matches_scroll(frame, lines, W, H, 0)
 
     def test_command_mode_still_scrolls_to_cursor_line(self):
         lines = [f"L{i}" for i in range(20)]
-        state = reset_state(lines=lines, cy=15, mode=Mode.COMMAND, command=":")
+        state = reset_state_in_insert_mode(lines=lines, cy=15, mode=Mode.COMMAND, command=":")
         frame = render_frame(COLS, ROWS)
         self.assertEqual(state["scroll"], 15 - (H - 1))
         self.assertEqual(frame.row(H), "L15")
 
+
+class TestModesOnScreen(RenderCase):
+    def test_initial_state_is_command_mode_with_cursor_in_command_field(self):
+        helpers.reset_state(lines=["hello", "world"])
+        raw, _ = render_raw(COLS, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "")
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 1))
+
+    def test_insert_mode_command_field_shows_insert(self):
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.INSERT)
+        raw, _ = render_raw(40, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "-- INSERT --")
+
+    def test_insert_mode_shows_insert_not_the_command_text(self):
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.INSERT, command=":w", command_cursor=2)
+        raw, _ = render_raw(40, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "-- INSERT --")
+
+    def test_insert_is_cut_to_text_width(self):
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.INSERT)
+        raw, _ = render_raw(COLS, ROWS)
+        self.assertEqual(all_rows(raw)[ROWS], "-- INSERT ")
+
+    def test_insert_mode_cursor_is_on_the_cursor(self):
+        reset_state_in_insert_mode(lines=["hello", "world"], cy=1, cx=2, mode=Mode.INSERT)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 3))
+
+    def test_command_mode_cursor_is_on_the_command_cursor(self):
+        reset_state_in_insert_mode(lines=["hello"], cx=4, mode=Mode.COMMAND, command=":wq", command_cursor=1)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 2))
 
 # ---------------------------------------------------------------------------
 # State changes and repeat renders
@@ -728,7 +834,7 @@ class TestStateAndRepeatRenders(RenderCase):
     def test_only_scroll_is_changed(self):
         for name, scenario in self.SCENARIOS.items():
             with self.subTest(name):
-                state = reset_state(**copy.deepcopy(scenario))
+                state = reset_state_in_insert_mode(**copy.deepcopy(scenario))
                 before = copy.deepcopy({k: v for k, v in state.items() if k != "scroll"})
                 render_frame(COLS, ROWS)
                 after = {k: v for k, v in state.items() if k != "scroll"}
@@ -737,14 +843,14 @@ class TestStateAndRepeatRenders(RenderCase):
     def test_scroll_is_never_negative(self):
         for name, scenario in self.SCENARIOS.items():
             with self.subTest(name):
-                state = reset_state(**copy.deepcopy(scenario))
+                state = reset_state_in_insert_mode(**copy.deepcopy(scenario))
                 render_frame(COLS, ROWS)
                 self.assertGreaterEqual(state["scroll"], 0)
 
     def test_rendering_twice_gives_the_same_screen(self):
         for name, scenario in self.SCENARIOS.items():
             with self.subTest(name):
-                state = reset_state(**copy.deepcopy(scenario))
+                state = reset_state_in_insert_mode(**copy.deepcopy(scenario))
                 first = render_frame(COLS, ROWS)
                 first_scroll = state["scroll"]
                 second = render_frame(COLS, ROWS)
