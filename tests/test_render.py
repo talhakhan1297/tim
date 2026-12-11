@@ -393,6 +393,60 @@ class TestCursorPosition(RenderCase):
         self.assertEqual(render_frame(2, 10).cursor, (3, 1))
 
 
+class TestCursorPastEndOfLine(RenderCase):
+    """In INSERT mode the Cursor can sit one position past a Line's last character."""
+
+    def test_line_that_fills_its_row_puts_cursor_in_the_last_terminal_column(self):
+        # "a"*10 fills row 1 exactly; the Cursor past it stays on row 1, column 11
+        reset_state(lines=["a" * W, "next"], cy=0, cx=W)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (1, COLS))
+
+    def test_wrapped_line_that_fills_its_last_row(self):
+        # "a"*20 takes rows 1-2 exactly; the Cursor past it is on row 2, not row 3
+        reset_state(lines=["a" * 20, "next"], cy=0, cx=20)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, COLS))
+
+    def test_full_row_line_below_other_lines(self):
+        # rows: 1 "x", 2-3 line 1 (fills both rows), 4 "next"
+        reset_state(lines=["x", "b" * 20, "next"], cy=1, cx=20)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (3, COLS))
+
+    def test_short_line(self):
+        reset_state(lines=["hello"], cy=0, cx=5)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (1, 6))
+
+    def test_wrapped_line_with_short_last_row(self):
+        # "a"*15 -> rows of 10 and 5; past the end is row 2, column 6
+        reset_state(lines=["a" * 15], cy=0, cx=15)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 6))
+
+    def test_empty_line(self):
+        reset_state(lines=["abc", ""], cy=1, cx=0)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 1))
+
+    def test_width_one(self):
+        # each character fills its own row; past the end stays on the last one
+        reset_state(lines=["abc"], cy=0, cx=3)
+        self.assertEqual(render_frame(2, 10).cursor, (3, 2))
+
+    def test_full_row_line_on_the_bottom_row_does_not_scroll(self):
+        # 7 one-row lines, then a full line on row 8, the last text row
+        lines = [f"L{i}" for i in range(H - 1)] + ["c" * W]
+        state = reset_state(lines=lines, cy=H - 1, cx=W)
+        frame = render_frame(COLS, ROWS)
+        self.assertEqual(frame.cursor, (H, COLS))
+        self.assertEqual(state["scroll"], 0)
+
+    def test_full_row_line_taller_than_the_screen(self):
+        # 100 chars -> 10 full rows on an 8-row text area; the last row is shown
+        lines = make_lines([100])
+        state = reset_state(lines=lines, cy=0, cx=100)
+        frame = render_frame(COLS, ROWS)
+        self.assertEqual(frame.cursor, (H, COLS))
+        self.assertEqual(state["scroll"], 2)
+        self.assertEqual(frame.row(H), lines[0][90:])
+
+
 # ---------------------------------------------------------------------------
 # Scrolling down
 # ---------------------------------------------------------------------------

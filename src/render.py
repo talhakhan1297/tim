@@ -36,8 +36,20 @@ def render():
         if index == state["cy"]:
             wrapped_line_end = len(file_rows) - 1
 
-    # row in the whole wrapped file that holds the cursor's character
-    cursor_visual = wrapped_line_start + state["cx"] // useable_text_cols
+    # Cursor's row offset within its line and its column on screen
+    cursor_row_in_line = state["cx"] // useable_text_cols
+    tcursor_col = state["cx"] % useable_text_cols + 1
+
+    # Cursor past the end of a line that exactly fills its last row: keep it
+    # on that row, in the column just past the wrap width (the last column)
+    cursor_line_length = len(state["lines"][state["cy"]]) if state["lines"] else 0
+    if (state["cx"] == cursor_line_length and cursor_line_length > 0
+            and cursor_line_length % useable_text_cols == 0):
+        cursor_row_in_line -= 1
+        tcursor_col = useable_text_cols + 1
+
+    # row in the whole wrapped file that holds the cursor
+    cursor_visual = wrapped_line_start + cursor_row_in_line
 
     scroll = state["scroll"]
     # never scroll past the end of the file (stale scroll after a resize)
@@ -54,7 +66,6 @@ def render():
     state["scroll"] = scroll
 
     tcursor_row = cursor_visual - scroll + 1
-    tcursor_col = state["cx"] % useable_text_cols + 1
 
     shown_rows = file_rows[scroll:scroll + usable_text_rows]
 

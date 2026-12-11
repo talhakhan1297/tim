@@ -112,6 +112,50 @@ def handle_insert_mode_key(key):
     elif isinstance(key, ArrowKey):
         move_cursor(key)
         state["needs_redraw"] = True
+    elif key == "\t":  # Tab: 4 spaces, no tab characters in the file
+        insert_into_line("    ")
+        state["needs_redraw"] = True
+    elif key == "\r":  # Enter
+        split_line()
+        state["needs_redraw"] = True
+    elif key == "\x7f":  # Backspace
+        delete_from_line()
+        state["needs_redraw"] = True
+    elif is_typeable(key):
+        insert_into_line(key)
+        state["needs_redraw"] = True
+
+
+def delete_from_line():
+    cy, cx = state["cy"], state["cx"]
+    line = state["lines"][cy]
+
+    if cx > 0:  # delete the character before the Cursor
+        state["lines"][cy] = line[:cx - 1] + line[cx:]
+        state["cx"] = cx - 1
+        return
+
+    if cy == 0:  # start of the first line: nothing before it
+        return
+
+    # start of a line: join it onto the end of the previous line
+    previous_line = state["lines"][cy - 1]
+    state["lines"][cy - 1:cy + 1] = [previous_line + line]
+    state["cy"], state["cx"] = cy - 1, len(previous_line)
+
+
+def split_line():
+    # the text after the Cursor becomes a new line below; the Cursor goes to its start
+    cy, cx = state["cy"], state["cx"]
+    line = state["lines"][cy]
+    state["lines"][cy:cy + 1] = [line[:cx], line[cx:]]
+    state["cy"], state["cx"] = cy + 1, 0
+
+
+def insert_into_line(text):
+    line, position = state["lines"][state["cy"]], state["cx"]
+    state["lines"][state["cy"]] = line[:position] + text + line[position:]
+    state["cx"] = position + len(text)
 
 
 def decode_keys(text: str) -> list:
@@ -162,14 +206,14 @@ def move_cursor(pressed_key: ArrowKey):
 
     y_last_index = total_lines - 1
     current_line_length = len(state["lines"][state["cy"]])
-    x_last_index = current_line_length - 1 if current_line_length != 0 else 0
 
     match(pressed_key):
         case ArrowKey.RIGHT:
-            if state["cy"] == y_last_index and state["cx"] == x_last_index:
+            # the Cursor may sit one position past the last character
+            if state["cy"] == y_last_index and state["cx"] == current_line_length:
                 return
 
-            if state["cx"] < x_last_index:
+            if state["cx"] < current_line_length:
                 state["cx"] += 1
                 return
 
@@ -181,18 +225,16 @@ def move_cursor(pressed_key: ArrowKey):
                 return
 
             state["cy"] += 1
-            new_line_length = len(state["lines"][state["cy"]])
-            new_line_last_index = new_line_length - 1 if new_line_length != 0 else 0
-            state["cx"] = min(state["cx"], new_line_last_index)
+            # keep the column, or go past the last character of a shorter line
+            state["cx"] = min(state["cx"], len(state["lines"][state["cy"]]))
 
         case ArrowKey.UP:
             if state["cy"] == 0:
                 return
 
             state["cy"] -= 1
-            new_line_length = len(state["lines"][state["cy"]])
-            new_line_last_index = new_line_length - 1 if new_line_length != 0 else 0
-            state["cx"] = min(state["cx"], new_line_last_index)
+            # keep the column, or go past the last character of a shorter line
+            state["cx"] = min(state["cx"], len(state["lines"][state["cy"]]))
 
         case ArrowKey.LEFT:
             if state["cy"] == 0 and state["cx"] == 0:
@@ -202,7 +244,6 @@ def move_cursor(pressed_key: ArrowKey):
                 state["cx"] -= 1
                 return
 
+            # to the end of the previous line, past its last character
             state["cy"] -= 1
-            new_line_length = len(state["lines"][state["cy"]])
-            new_line_last_index = new_line_length - 1 if new_line_length != 0 else 0
-            state["cx"] = new_line_last_index
+            state["cx"] = len(state["lines"][state["cy"]])
