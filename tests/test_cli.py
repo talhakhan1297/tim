@@ -22,77 +22,6 @@ class TestIssue4EmptyFile(TimCase):
         self.run_tim([b"i", RIGHT, LEFT, DOWN, UP, CTRL_C], content=b"")
 
 
-class RefusedFileCase(TimCase):
-    def assert_refused(self, content, message="[ERROR]"):
-        path = self.make_file("refused.txt", content)
-        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, path])
-
-        self.assertFalse(timed_out)
-        self.assertIn(message, output)
-        self.assertNotIn("Traceback", output)
-        self.assertNotIn(ALT_SCREEN.decode(), output)
-        self.assertNotEqual(code, 0)
-
-
-class TestControlCharactersRefused(RefusedFileCase):
-    """Files with control characters other than the line endings are refused."""
-
-    def test_form_feed(self):
-        self.assert_refused(b"ok\na\x0cb\n",
-                            "[ERROR] Control characters are not supported (line 2)")
-
-    def test_next_line_character(self):
-        self.assert_refused("ok\nfine\nx\x85y\n".encode(),
-                            "[ERROR] Control characters are not supported (line 3)")
-
-    def test_lone_carriage_return_in_the_middle_of_a_line(self):
-        self.assert_refused(b"ok\nab\rcd\n",
-                            "[ERROR] Control characters are not supported (line 2)")
-
-    def test_tab_keeps_its_own_message(self):
-        self.assert_refused(b"ok\na\tb\n", "[ERROR] Tabs are not supported (line 2)")
-
-    def test_zero_width_format_characters(self):
-        for char in ("﻿", "​"):  # byte-order mark, zero-width space
-            with self.subTest(char=char):
-                self.assert_refused(f"ok\na{char}b\n".encode(),
-                                    "[ERROR] Control characters are not supported (line 2)")
-
-    def test_line_separator(self):
-        self.assert_refused("ok\na b\n".encode(),
-                            "[ERROR] Control characters are not supported (line 2)")
-
-
-class TestWideCharactersAndTabsRefused(RefusedFileCase):
-    """Files with wide characters or tabs are refused before the editor opens."""
-
-    def test_cjk_characters(self):
-        self.assert_refused("hello\n日本語\n")
-
-    def test_emoji(self):
-        self.assert_refused("ok\nnice 😀\n")
-
-    def test_fullwidth_letter(self):
-        self.assert_refused("Ａ\n")  # fullwidth A
-
-    def test_tab_at_start_of_line(self):
-        self.assert_refused("ok\n\tindented\n")
-
-    def test_tab_in_middle_of_line(self):
-        self.assert_refused("a\tb\n")
-
-    def test_narrow_non_ascii_still_opens(self):
-        output = self.run_tim([CTRL_C], content="café naïve\n")
-
-        self.assertIn(ALT_SCREEN.decode(), output, "editor never opened")
-
-    def test_non_breaking_space_still_opens(self):
-        # a space separator, one column wide: not a control character
-        output = self.run_tim([CTRL_C], content="a b\n")
-
-        self.assertIn(ALT_SCREEN.decode(), output, "editor never opened")
-
-
 class TestIssue9BadArguments(TimCase):
     """Bad arguments give an error message, not a traceback, and never open the editor."""
 
@@ -117,6 +46,12 @@ class TestIssue9BadArguments(TimCase):
 
     def test_directory_instead_of_file(self):
         self.assert_rejected([sys.executable, MAIN_PATH, SRC_DIR], "[ERROR] Not a file")
+
+    def test_refused_file_content(self):
+        # which characters are refused is tested in test_opened_file.py
+        path = self.make_file("refused.txt", b"ok\na\tb\n")
+        self.assert_rejected([sys.executable, MAIN_PATH, path],
+                             "[ERROR] Tabs are not supported (line 2)")
 
 
 class TestKeyReading(TimCase):

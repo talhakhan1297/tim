@@ -4,6 +4,8 @@ import sys
 import unicodedata
 
 from enum import Enum
+
+import opened_file
 from state import Mode, state
 
 
@@ -65,23 +67,18 @@ def handle_command_mode_key(key):
 
 
 def is_typeable(char):
-    # printable and one column wide; wide characters (CJK, emoji) are refused,
-    # the same rule used when opening a file
+    # printable and one column wide; wide characters (CJK, emoji) are refused.
+    # Close to, but not the same as, the rule for opening a file: see
+    # opened_file._refusal_for
     return char.isprintable() and unicodedata.east_asian_width(char) not in ("W", "F")
 
 
 def run_command(command):
     # any other text does nothing; the caller has already cleared the Command field
     if command in (":w", ":wq"):
-        save_file()
+        opened_file.save(state["file_path"], state["text"].lines)
     if command in (":q", ":wq"):
         sys.exit(0)  # quit; main restores the terminal
-
-
-def save_file():
-    # the Lines joined by newlines, with no newline added at the end
-    with open(state["file_path"], "w") as file:
-        file.write("\n".join(state["text"].lines))
 
 
 def clear_command_field():
