@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import TypedDict
 
-from text import Text
+from domain.text import Text
 
 
 class Mode(Enum):

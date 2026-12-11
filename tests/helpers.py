@@ -22,7 +22,7 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 import state as state_module  # noqa: E402
-from text import Text  # noqa: E402
+from domain.text import Text  # noqa: E402
 
 _INITIAL_STATE = copy.deepcopy(state_module.state)
 
@@ -60,7 +60,7 @@ class Frame:
 
 def render_frame(cols: int, rows: int) -> Frame:
     """Call render() with a fake terminal of cols x rows and parse what it wrote."""
-    import render
+    from presentation import render
 
     out = io.StringIO()
     with mock.patch.object(render.os, "get_terminal_size",

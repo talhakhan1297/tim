@@ -3,8 +3,8 @@ import tempfile
 import unittest
 
 import helpers  # noqa: F401  (puts src/ on the path)
-import opened_file
-from opened_file import RefusedFile
+from data import opened_file
+from data.opened_file import RefusedFile
 
 
 class FileCase(unittest.TestCase):
