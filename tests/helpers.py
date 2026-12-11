@@ -118,3 +118,15 @@ def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=24):
         os.close(master)
 
     return proc.returncode, output.decode(errors="replace"), timed_out
+
+
+PLACED_CURSOR_RE = re.compile(r"\x1b\[(\d+);(\d+)H\x1b\[\?25h")
+
+
+def last_cursor(output: str) -> tuple[int, int]:
+    """(row, col) where the last frame in a pty run's output placed the terminal cursor."""
+    matches = PLACED_CURSOR_RE.findall(output)
+    if not matches:
+        raise AssertionError(f"no cursor placement in output: {output!r}")
+    row, col = matches[-1]
+    return int(row), int(col)

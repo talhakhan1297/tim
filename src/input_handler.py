@@ -1,3 +1,4 @@
+import codecs
 import os
 import sys
 
@@ -12,32 +13,66 @@ class ArrowKey(Enum):
     LEFT = 3
 
 
+# keeps an incomplete UTF-8 sequence at the end of one read for the next read
+utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
+
+ESC = "\x1b"
+# Enter, Backspace, Tab, Ctrl+C as they arrive in raw mode
+KEPT_CONTROL_CHARS = ("\r", "\x7f", "\t", "\x03")
+ARROW_KEYS = {"A": ArrowKey.UP, "B": ArrowKey.DOWN, "C": ArrowKey.RIGHT, "D": ArrowKey.LEFT}
+
+
 def input_handler(file_descriptor: int):
-    key = os.read(file_descriptor, 1).decode()
+    # one read per ready event; a paste can bring several keys at once
+    data = os.read(file_descriptor, 1024)
 
-    if key == "q":
-        sys.exit(0)
-    if key == "\x1b":
-        arrow_key = os.read(file_descriptor, 2).decode()
-        if arrow_key == "[A":  # up arrow
-            move_cursor(ArrowKey.UP)
-        if arrow_key == "[B":  # down arrow
-            move_cursor(ArrowKey.DOWN)
-        if arrow_key == "[C":  # right arrow
-            move_cursor(ArrowKey.RIGHT)
-        if arrow_key == "[D":  # left arrow
-            move_cursor(ArrowKey.LEFT)
+    for key in decode_keys(utf8_decoder.decode(data)):
+        if key == "\x03":  # Ctrl+C: quit without saving
+            sys.exit(0)
+        if isinstance(key, ArrowKey):
+            move_cursor(key)
+            state["needs_redraw"] = True
 
-        state["needs_redraw"] = True
 
-        # if key == "i" and current_mode != Mode.INSERT:
-        #     enter_insert_mode()
-        #     continue
+def decode_keys(text: str) -> list:
+    """
+    Split the text of one read into keys, in order. A key is an ArrowKey or a
+    one-character string. A lone "\x1b" at the end of the text is a bare Esc.
+    Other escape sequences (Delete, Home, End, ...) and control characters
+    other than Enter, Backspace, Tab and Ctrl+C are dropped.
+    """
+    keys = []
+    i = 0
+    while i < len(text):
+        char = text[i]
 
-        # if str.isprintable(key):
-        #     # TODO: Handle backspace, tab and enter, arrow keys
-        #     sys.stdout.write(key)
-        #     sys.stdout.flush()
+        if char != ESC:
+            if char.isprintable() or char in KEPT_CONTROL_CHARS:
+                keys.append(char)
+            i += 1
+            continue
+
+        if i + 1 == len(text):  # nothing after ESC in this read: bare Esc
+            keys.append(ESC)
+            i += 1
+            continue
+
+        if text[i + 1] == "[":  # CSI: ESC [ <parameters> <final byte>
+            j = i + 2
+            while j < len(text) and not "\x40" <= text[j] <= "\x7e":
+                j += 1
+            if j == i + 2 and j < len(text) and text[j] in ARROW_KEYS:
+                keys.append(ARROW_KEYS[text[j]])
+            i = j + 1
+            continue
+
+        if text[i + 1] == "O":  # SS3: ESC O <one character>
+            i += 3
+            continue
+
+        i += 2  # ESC + one character (Alt+key)
+
+    return keys
 
 
 def move_cursor(pressed_key: ArrowKey):
