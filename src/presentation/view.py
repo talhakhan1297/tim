@@ -14,19 +14,19 @@ class View:
     text_width: int  # how many columns a Row of text uses
 
 
-def compute_view(editor: Editor, cols: int, rows: int, scroll: int) -> tuple[View | None, int]:
+def compute_view(editor: Editor, total_cols: int, total_rows: int, scroll: int) -> tuple[View | None, int]:
     """
-    The View of `editor` on a terminal of cols x rows, starting from `scroll`,
-    and the Scroll that View is shown at. No View (and the same Scroll) when
-    the terminal is too small to draw on.
+    The View of `editor` on a terminal of total_cols x total_rows, starting
+    from `scroll`, and the Scroll that View is shown at. No View (and the same
+    Scroll) when the terminal is too small to draw on.
     """
-    if cols < 2 or rows < 3:
+    if total_cols < 2 or total_rows < 3:
         return None, scroll
 
     # stay off the last column, so the terminal never wraps a Row on its own
-    text_width = cols - 1
+    text_width = total_cols - 1
     # the last 2 Rows are the separator Row and the Command field
-    text_rows = rows - 2
+    text_rows = total_rows - 2
 
     text = editor.text
     file_rows, line_start, line_end = wrap_lines(text.lines, text.cy, text_width)
@@ -36,7 +36,7 @@ def compute_view(editor: Editor, cols: int, rows: int, scroll: int) -> tuple[Vie
 
     if editor.mode is Mode.COMMAND:
         # the terminal cursor sits on the Command cursor, kept on the screen
-        terminal_cursor = (rows, min(cols, editor.command_field.cursor + 1))
+        terminal_cursor = (total_rows, min(total_cols, editor.command_field.cursor + 1))
     else:
         terminal_cursor = (cursor_row - scroll + 1, cursor_col)
 
@@ -49,18 +49,18 @@ def compute_view(editor: Editor, cols: int, rows: int, scroll: int) -> tuple[Vie
     return view, scroll
 
 
-def wrap_lines(lines: list[str], cy: int, width: int) -> tuple[list[str], int, int]:
+def wrap_lines(lines: list[str], cursor_line: int, width: int) -> tuple[list[str], int, int]:
     """
     Every Row of the whole file, each Line wrapped to `width`, and the first
-    and last of those Rows that hold Line `cy` (the Cursor's Line).
+    and last of those Rows that hold Line `cursor_line` (the Cursor's Line).
     """
     file_rows = []
     line_start = line_end = 0
     for index, line in enumerate(lines):
-        if index == cy:
+        if index == cursor_line:
             line_start = len(file_rows)
         file_rows.extend(wrap(line, width))
-        if index == cy:
+        if index == cursor_line:
             line_end = len(file_rows) - 1
     return file_rows, line_start, line_end
 

@@ -8,6 +8,7 @@ import termios
 import threading
 import time
 import unittest
+from unittest import mock
 
 import helpers  # noqa: F401  (puts src/ on the path)
 from data.terminal import Terminal
@@ -49,13 +50,19 @@ class TerminalCase(unittest.TestCase):
     def terminal(self) -> Terminal:
         return Terminal(fd=self.slave, out=self.out)
 
-    def written(self) -> str:
-        """Everything written to the terminal so far, as the other end of the pty reads it."""
-        time.sleep(0.05)  # let the reader catch up
+    def assert_written(self, expected: str):
+        """
+        Assert the other end of the pty reads exactly `expected` next. Waits for
+        it to arrive (up to a second), so a slow reader under load is not a failure.
+        """
         output = b""
-        while not self.chunks.empty():
-            output += self.chunks.get()
-        return output.decode()
+        deadline = time.monotonic() + 1
+        while output != expected.encode() and time.monotonic() < deadline:
+            try:
+                output += self.chunks.get(timeout=0.01)
+            except queue.Empty:
+                pass
+        self.assertEqual(output.decode(), expected)
 
     def attributes(self) -> list:
         attributes = termios.tcgetattr(self.slave)
@@ -73,46 +80,107 @@ class TestEnteringAndLeaving(TerminalCase):
     def test_entering_switches_to_raw_mode_and_a_clear_alternate_screen(self):
         with self.terminal():
             self.assertTrue(self.in_raw_mode())
-            self.assertEqual(self.written(), ENTER_ALT_SCREEN + CLEAR)
+            self.assert_written(ENTER_ALT_SCREEN + CLEAR)
 
     def test_leaving_restores_the_terminal(self):
         with self.terminal():
-            self.written()
+            self.assert_written(ENTER_ALT_SCREEN + CLEAR)
 
         self.assertEqual(self.attributes(), self.attributes_before)
-        self.assertEqual(self.written(), EXIT_ALT_SCREEN + SHOW_CURSOR)
+        self.assert_written(EXIT_ALT_SCREEN + SHOW_CURSOR)
 
     def test_leaving_through_an_exception_restores_the_terminal(self):
         with self.assertRaises(ZeroDivisionError):
             with self.terminal():
-                self.written()
+                self.assert_written(ENTER_ALT_SCREEN + CLEAR)
                 1 / 0
 
         self.assertEqual(self.attributes(), self.attributes_before)
-        self.assertEqual(self.written(), EXIT_ALT_SCREEN + SHOW_CURSOR)
+        self.assert_written(EXIT_ALT_SCREEN + SHOW_CURSOR)
+
+    def test_leaving_still_restores_the_screen_when_restoring_the_attributes_fails(self):
+        handler_before = signal.getsignal(signal.SIGWINCH)
+        with self.assertRaises(termios.error):
+            with self.terminal():
+                self.assert_written(ENTER_ALT_SCREEN + CLEAR)
+                # from here on (until the test ends) restoring the attributes fails
+                self.enterContext(mock.patch("data.terminal.termios.tcsetattr", side_effect=termios.error))
+
+        self.assertEqual(signal.getsignal(signal.SIGWINCH), handler_before)
+        self.assert_written(EXIT_ALT_SCREEN + SHOW_CURSOR)
+
+    def test_a_failure_while_entering_restores_the_terminal(self):
+        handler_before = signal.getsignal(signal.SIGWINCH)
+        with self.assertRaises(OSError):
+            with Terminal(fd=self.slave, out=FailingOut()):
+                self.fail("the with block should not run")
+
+        self.assertEqual(self.attributes(), self.attributes_before)
+        self.assertEqual(signal.getsignal(signal.SIGWINCH), handler_before)
+
+    def test_a_failure_installing_the_resize_handler_restores_the_terminal(self):
+        # e.g. signal handlers can only be installed from the main thread
+        with mock.patch("data.terminal.signal.signal", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                with self.terminal():
+                    self.fail("the with block should not run")
+
+        self.assertEqual(self.attributes(), self.attributes_before)
+        self.assert_written(ENTER_ALT_SCREEN + CLEAR + EXIT_ALT_SCREEN + SHOW_CURSOR)
+
+
+class FailingOut:
+    """An output stream that can't be written to (e.g. the terminal went away)."""
+
+    def write(self, _text):
+        raise OSError("can't write")
+
+    def flush(self):
+        pass
 
 
 class TestWriting(TerminalCase):
 
     def test_a_written_frame_reaches_the_terminal(self):
         with self.terminal() as terminal:
-            self.written()
+            self.assert_written(ENTER_ALT_SCREEN + CLEAR)
             terminal.write("\x1b[Hhello")
 
-            self.assertEqual(self.written(), "\x1b[Hhello")
+            self.assert_written("\x1b[Hhello")
+
+    def test_writing_flushes_so_the_frame_shows_at_once(self):
+        out = RecordingOut()
+        with Terminal(fd=self.slave, out=out) as terminal:
+            out.calls.clear()
+            terminal.write("\x1b[Hhello")
+
+            self.assertEqual(out.calls, [("write", "\x1b[Hhello"), ("flush",)])
+
+
+class RecordingOut:
+    """An output stream that records each write and flush made on it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def write(self, text):
+        self.calls.append(("write", text))
+
+    def flush(self):
+        self.calls.append(("flush",))
 
 
 class TestReadingKeyPresses(TerminalCase):
 
     def test_waiting_with_no_key_press_times_out(self):
         with self.terminal() as terminal:
-            self.assertFalse(terminal.wait_for_input(0.01))
+            self.assertFalse(terminal.wait_for_key_press(0.01))
 
     def test_a_key_press_is_waited_for_and_read_as_bytes(self):
         with self.terminal() as terminal:
             os.write(self.master, b"a\x1b[A")
 
-            self.assertTrue(terminal.wait_for_input(1))
+            self.assertTrue(terminal.wait_for_key_press(1))
             self.assertEqual(terminal.read_bytes(), b"a\x1b[A")
 
 

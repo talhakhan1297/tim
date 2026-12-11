@@ -66,7 +66,7 @@ def loop(editor: Editor, screen: Screen, terminal: Terminal):
     # stops once the Editor asks to quit
     while not editor.should_quit:
         # wait up to 50ms for a key; returns early if one arrives
-        ready = terminal.wait_for_input(0.05)
+        ready = terminal.wait_for_key_press(0.05)
 
         if needs_redraw or terminal.resized:
             needs_redraw = terminal.resized = False

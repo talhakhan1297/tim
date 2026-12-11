@@ -27,22 +27,39 @@ class Terminal:
 
     def __enter__(self) -> "Terminal":
         self._saved_attributes = termios.tcgetattr(self._fd)
+        self._saved_resize_handler = None  # None until our resize handler is installed
         tty.setraw(self._fd)
-        self.write(ENTER_ALT_SCREEN + CLEAR_SCREEN)
-        self._saved_resize_handler = signal.signal(signal.SIGWINCH, self._on_resize)
+        try:
+            self.write(ENTER_ALT_SCREEN + CLEAR_SCREEN)
+            self._saved_resize_handler = signal.signal(signal.SIGWINCH, self._on_resize)
+        except BaseException:
+            # entering failed part way: undo what was already done, so the
+            # shell is never left in raw mode; the failure itself carries on
+            self._restore()
+            raise
         return self
 
     def __exit__(self, *_exception) -> None:
         # runs however the with block ends (quit, Ctrl+C, an exception), so the
         # shell is never left in raw mode; the exception itself carries on
-        signal.signal(signal.SIGWINCH, self._saved_resize_handler)
-        termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved_attributes)
-        self.write(EXIT_ALT_SCREEN + SHOW_CURSOR)
+        self._restore()
+
+    def _restore(self):
+        # Each step runs even if an earlier one fails, so as much of the
+        # terminal as possible comes back; a failure is raised after them all.
+        try:
+            if self._saved_resize_handler is not None:
+                signal.signal(signal.SIGWINCH, self._saved_resize_handler)
+        finally:
+            try:
+                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved_attributes)
+            finally:
+                self.write(EXIT_ALT_SCREEN + SHOW_CURSOR)
 
     def _on_resize(self, _signal, _frame):
         self.resized = True
 
-    def wait_for_input(self, timeout: float) -> bool:
+    def wait_for_key_press(self, timeout: float) -> bool:
         """Wait up to `timeout` seconds for a key press; True as soon as one arrives."""
         ready, _, _ = select.select([self._fd], [], [], timeout)
         return bool(ready)
