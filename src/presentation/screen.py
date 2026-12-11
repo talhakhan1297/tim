@@ -14,27 +14,27 @@ class Screen:
     # frames so the screen only scrolls when the Cursor's Row would leave it
     scroll: int = 0
 
-    def frame(self, editor: Editor, cols: int, rows: int) -> str:
-        """The escape codes that draw `editor` on a terminal of cols x rows."""
-        view, self.scroll = compute_view(editor, cols, rows, self.scroll)
+    def frame(self, editor: Editor, total_cols: int, total_rows: int) -> str:
+        """The escape codes that draw `editor` on a terminal of total_cols x total_rows."""
+        view, self.scroll = compute_view(editor, total_cols, total_rows, self.scroll)
         if view is None:
             # too small to draw on: just blank it
             return CLEAR_SCREEN_AND_HOME
-        return draw(view, rows)
+        return draw(view, total_rows)
 
 
-def draw(view: View, rows: int) -> str:
+def draw(view: View, total_rows: int) -> str:
     """One frame: every Row cleared and rewritten, then the terminal cursor placed and shown."""
     codes = [HIDE_CURSOR_AND_HOME]
 
     # every Row above the separator Row and the Command field shows text (or nothing)
-    for row in range(1, rows - 1):
+    for row in range(1, total_rows - 1):
         codes.append(go_to_cleared_row(row))
         if row <= len(view.rows):
             codes.append(view.rows[row - 1])
 
-    codes.append(go_to_cleared_row(rows - 1) + "_" * view.text_width)
-    codes.append(go_to_cleared_row(rows) + view.command_field)
+    codes.append(go_to_cleared_row(total_rows - 1) + "_" * view.text_width)
+    codes.append(go_to_cleared_row(total_rows) + view.command_field)
 
     cursor_row, cursor_col = view.terminal_cursor
     codes.append(f"\x1b[{cursor_row};{cursor_col}H" + SHOW_CURSOR)
