@@ -59,7 +59,7 @@ class Terminal:
     def _on_resize(self, _signal, _frame):
         self.resized = True
 
-    def wait_for_input(self, timeout: float) -> bool:
+    def wait_for_key_press(self, timeout: float) -> bool:
         """Wait up to `timeout` seconds for a key press; True as soon as one arrives."""
         ready, _, _ = select.select([self._fd], [], [], timeout)
         return bool(ready)

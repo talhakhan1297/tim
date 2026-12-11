@@ -174,13 +174,13 @@ class TestReadingKeyPresses(TerminalCase):
 
     def test_waiting_with_no_key_press_times_out(self):
         with self.terminal() as terminal:
-            self.assertFalse(terminal.wait_for_input(0.01))
+            self.assertFalse(terminal.wait_for_key_press(0.01))
 
     def test_a_key_press_is_waited_for_and_read_as_bytes(self):
         with self.terminal() as terminal:
             os.write(self.master, b"a\x1b[A")
 
-            self.assertTrue(terminal.wait_for_input(1))
+            self.assertTrue(terminal.wait_for_key_press(1))
             self.assertEqual(terminal.read_bytes(), b"a\x1b[A")
 
 
