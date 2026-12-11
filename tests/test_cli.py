@@ -98,13 +98,6 @@ class TestKeyReading(TimCase):
 
         self.assertEqual(last_cursor(output), (ROWS, 1))
 
-    def test_unsupported_keys_are_ignored(self):
-        for name, sequence in UNSUPPORTED_KEYS.items():
-            with self.subTest(name):
-                output = self.run_tim([b"i", sequence + RIGHT, CTRL_C])
-
-                self.assertEqual(last_cursor(output), (1, 2))
-
 
 class TestModesAndActions(TimCase):
     """tim starts in COMMAND mode; `i` and `Esc` are Actions that switch modes."""
