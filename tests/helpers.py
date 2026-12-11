@@ -172,15 +172,21 @@ UNSUPPORTED_KEYS = {
 }
 
 
+def make_read_only(test: unittest.TestCase, path: str):
+    """Make the file at `path` read-only until `test` ends."""
+    mode = os.stat(path).st_mode
+    os.chmod(path, 0o444)
+    test.addCleanup(os.chmod, path, mode)
+
+
 class TimCase(unittest.TestCase):
     """Runs tim in a pseudo-terminal on files in a temporary directory."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        # a cleanup, not tearDown, so it runs after any cleanup a test adds
+        self.addCleanup(self._tmp.cleanup)
         self.tmp = self._tmp.name
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def make_file(self, name: str, content=b"hello\n") -> str:
         """Write `content` (bytes, or str as UTF-8) to a new file and return its path."""

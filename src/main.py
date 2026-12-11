@@ -42,9 +42,13 @@ def handle_args() -> str:
 
 
 def save_to(path: str):
-    # the Editor's save: write the Lines to the opened file, True once saved
+    # the Editor's save: write the Lines to the opened file, True once saved.
+    # A failed save (e.g. a read-only file) returns False: the Editor stays open.
     def save(lines: list[str]) -> bool:
-        opened_file.save(path, lines)
+        try:
+            opened_file.save(path, lines)
+        except opened_file.SaveFailed:
+            return False
         return True
 
     return save
