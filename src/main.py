@@ -62,14 +62,19 @@ def setup_editor():
 def read_file():
     filepath = state["file_path"]
 
-    with open(filepath, "r") as file:
+    # newline="" keeps "\r" as it is, so a lone "\r" is not taken as a line end
+    with open(filepath, "r", newline="") as file:
         file_contents = file.read()
 
+    # Lines end with "\n" or "\r\n"; a final line ending doesn't start a new Line
+    lines = file_contents.replace("\r\n", "\n").split("\n")
+    if file_contents.endswith("\n"):
+        lines.pop()
     # an empty file still has one (empty) line for the cursor to sit on
-    lines = file_contents.splitlines() or [""]
+    lines = lines or [""]
 
     # tabs and wide characters (CJK, emoji, ...) take more than 1 column on
-    # screen; not supported
+    # screen, and other control characters take none; not supported
     for line_number, line in enumerate(lines, start=1):
         for char in line:
             if char == "\t":
@@ -77,6 +82,9 @@ def read_file():
                 sys.exit(1)
             if unicodedata.east_asian_width(char) in ("W", "F"):
                 print(f"[ERROR] Wide characters are not supported (line {line_number})")
+                sys.exit(1)
+            if not char.isprintable():
+                print(f"[ERROR] Control characters are not supported (line {line_number})")
                 sys.exit(1)
 
     state["lines"] = lines

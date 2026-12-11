@@ -10,7 +10,7 @@ def render():
     # hide cursor, move cursor to top left (1, 1)
     terminal_commands = ["\x1b[?25l", "\x1b[H"]
 
-    # total text rows are 2 less, last 2 are for command field
+    # total text rows are 2 less, last 2 are the separator Row and the Command field
     usable_text_rows = total_rows - 2
 
     # total text cols are 1 less, to stay off the last column (pending wrap)
@@ -80,7 +80,7 @@ def render():
     terminal_commands.append(
         f"\x1b[{total_rows-1};1H\x1b[2K" + "_" * useable_text_cols
     )
-    # Moves to last row. Clears row. Writes the command field for the mode.
+    # Moves to last row. Clears row. Writes the Command field for the mode.
     if state["mode"] is Mode.INSERT:
         command_field = "-- INSERT --"
     else:
@@ -89,7 +89,7 @@ def render():
         f"\x1b[{total_rows};1H\x1b[2K" + command_field[:useable_text_cols]
     )
 
-    # In command mode the cursor sits on the command cursor instead.
+    # In COMMAND mode the terminal cursor sits on the Command cursor instead.
     if state["mode"] is Mode.COMMAND:
         tcursor_row = total_rows
         tcursor_col = min(total_cols, state["command_cursor"] + 1)

@@ -7,8 +7,10 @@ import select
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
+import unittest
 from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -66,9 +68,14 @@ def render_frame(cols: int, rows: int) -> Frame:
 
 
 ALT_SCREEN = b"\x1b[?1049h"
+EXIT_ALT_SCREEN = "\x1b[?1049l"
+
+FRAME_START = "\x1b[?25l\x1b[H"  # every render() begins by hiding the cursor and going home
+
+PTY_ROWS = 24  # run_in_pty's default terminal height; the Command field is the last Row
 
 
-def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=24):
+def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=PTY_ROWS):
     """
     Run argv attached to a pseudo-terminal. Once the editor has entered the
     alternate screen, send each key in `keys` (with a short pause between).
@@ -130,3 +137,67 @@ def last_cursor(output: str) -> tuple[int, int]:
         raise AssertionError(f"no cursor placement in output: {output!r}")
     row, col = matches[-1]
     return int(row), int(col)
+
+
+COMMAND_FIELD_RE = re.compile(rf"\x1b\[{PTY_ROWS};1H\x1b\[2K([^\x1b]*)")
+
+
+def last_command_field(output: str) -> str:
+    """What the last frame in a pty run's output wrote into the Command field."""
+    matches = COMMAND_FIELD_RE.findall(output)
+    if not matches:
+        raise AssertionError(f"no Command field in output: {output!r}")
+    return matches[-1]
+
+
+# keys tim ignores, as the raw-mode bytes a terminal sends for them
+UNSUPPORTED_KEYS = {
+    "Delete": b"\x1b[3~",
+    "Home": b"\x1b[H",
+    "End": b"\x1b[F",
+    "Home (vt)": b"\x1b[1~",
+    "End (vt)": b"\x1b[4~",
+    "Home (ss3)": b"\x1bOH",
+    "End (ss3)": b"\x1bOF",
+    "F5": b"\x1b[15~",
+    "Ctrl+Right": b"\x1b[1;5C",
+    "Ctrl+A": b"\x01",
+    "Ctrl+J": b"\n",
+}
+
+
+class TimCase(unittest.TestCase):
+    """Runs tim in a pseudo-terminal on files in a temporary directory."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def make_file(self, name: str, content=b"hello\n") -> str:
+        """Write `content` (bytes, or str as UTF-8) to a new file and return its path."""
+        if isinstance(content, str):
+            content = content.encode()
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as file:
+            file.write(content)
+        return path
+
+    def run_tim(self, keys, content=b"hello\nworld\n") -> str:
+        """Run tim on a file holding `content` and send `keys`; it must quit cleanly."""
+        self.path = self.make_file("file.txt", content)
+        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, self.path], keys=keys)
+        self.assert_quit_cleanly(code, output, timed_out)
+        return output
+
+    def assert_quit_cleanly(self, code, output, timed_out):
+        self.assertFalse(timed_out, "editor did not quit")
+        self.assertNotIn("Traceback", output)
+        self.assertEqual(code, 0)
+        self.assertIn(EXIT_ALT_SCREEN, output, "terminal not restored")
+
+    def file_on_disk(self) -> bytes:
+        with open(self.path, "rb") as file:
+            return file.read()

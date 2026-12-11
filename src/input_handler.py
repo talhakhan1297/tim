@@ -17,9 +17,13 @@ class ArrowKey(Enum):
 # keeps an incomplete UTF-8 sequence at the end of one read for the next read
 utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
 
+# keys as they arrive in raw mode
 ESC = "\x1b"
-# Enter, Backspace, Tab, Ctrl+C as they arrive in raw mode
-KEPT_CONTROL_CHARS = ("\r", "\x7f", "\t", "\x03")
+ENTER = "\r"
+BACKSPACE = "\x7f"
+TAB = "\t"
+CTRL_C = "\x03"
+KEPT_CONTROL_CHARS = (ENTER, BACKSPACE, TAB, CTRL_C)
 ARROW_KEYS = {"A": ArrowKey.UP, "B": ArrowKey.DOWN, "C": ArrowKey.RIGHT, "D": ArrowKey.LEFT}
 
 
@@ -28,7 +32,7 @@ def input_handler(file_descriptor: int):
     data = os.read(file_descriptor, 1024)
 
     for key in decode_keys(utf8_decoder.decode(data)):
-        if key == "\x03":  # Ctrl+C: quit without saving
+        if key == CTRL_C:  # quit without saving
             sys.exit(0)
 
         if state["mode"] is Mode.COMMAND:
@@ -39,22 +43,24 @@ def input_handler(file_descriptor: int):
 
 def handle_command_mode_key(key):
     if key == "i":  # Action: switch to INSERT mode
-        clear_command()
+        clear_command_field()
         state["mode"] = Mode.INSERT
         state["needs_redraw"] = True
     elif isinstance(key, ArrowKey):
-        move_command_cursor(key)
-        state["needs_redraw"] = True
-    elif key == "\r":  # Enter: run the Command, then clear the field
+        # the Command field is a single Row: Up and Down do nothing
+        if key in (ArrowKey.LEFT, ArrowKey.RIGHT):
+            move_command_cursor(key)
+            state["needs_redraw"] = True
+    elif key == ENTER:  # run the Command, then clear the Command field
         command = state["command"]
-        clear_command()
+        clear_command_field()
         state["needs_redraw"] = True
         run_command(command)
-    elif key == "\x7f":  # Backspace
-        delete_from_command()
+    elif key == BACKSPACE:
+        delete_from_command_field()
         state["needs_redraw"] = True
     elif is_typeable(key):
-        insert_into_command(key)
+        insert_into_command_field(key)
         state["needs_redraw"] = True
 
 
@@ -65,7 +71,7 @@ def is_typeable(char):
 
 
 def run_command(command):
-    # any other text does nothing; the caller has already cleared the field
+    # any other text does nothing; the caller has already cleared the Command field
     if command in (":w", ":wq"):
         save_file()
     if command in (":q", ":wq"):
@@ -78,12 +84,12 @@ def save_file():
         file.write("\n".join(state["lines"]))
 
 
-def clear_command():
+def clear_command_field():
     state["command"] = ""
     state["command_cursor"] = 0
 
 
-def insert_into_command(char):
+def insert_into_command_field(char):
     command, position = state["command"], state["command_cursor"]
     state["command"] = command[:position] + char + command[position:]
     state["command_cursor"] = position + 1
@@ -97,7 +103,7 @@ def move_command_cursor(pressed_key: ArrowKey):
         state["command_cursor"] = min(len(state["command"]), state["command_cursor"] + 1)
 
 
-def delete_from_command():
+def delete_from_command_field():
     command, position = state["command"], state["command_cursor"]
     if position == 0:
         return
@@ -112,13 +118,13 @@ def handle_insert_mode_key(key):
     elif isinstance(key, ArrowKey):
         move_cursor(key)
         state["needs_redraw"] = True
-    elif key == "\t":  # Tab: 4 spaces, no tab characters in the file
+    elif key == TAB:  # 4 spaces, no tab characters in the file
         insert_into_line("    ")
         state["needs_redraw"] = True
-    elif key == "\r":  # Enter
+    elif key == ENTER:
         split_line()
         state["needs_redraw"] = True
-    elif key == "\x7f":  # Backspace
+    elif key == BACKSPACE:
         delete_from_line()
         state["needs_redraw"] = True
     elif is_typeable(key):
@@ -161,9 +167,11 @@ def insert_into_line(text):
 def decode_keys(text: str) -> list:
     """
     Split the text of one read into keys, in order. A key is an ArrowKey or a
-    one-character string. A lone "\x1b" at the end of the text is a bare Esc.
-    Other escape sequences (Delete, Home, End, ...) and control characters
-    other than Enter, Backspace, Tab and Ctrl+C are dropped.
+    one-character string. "\x1b" is a bare Esc when it is the last character
+    of the text or is followed by anything other than "[" (CSI) or "O" (SS3);
+    the character after it is then decoded as a key of its own. Other escape
+    sequences (Delete, Home, End, ...) and control characters other than
+    Enter, Backspace, Tab and Ctrl+C are dropped.
     """
     keys = []
     i = 0
@@ -194,7 +202,9 @@ def decode_keys(text: str) -> list:
             i += 3
             continue
 
-        i += 2  # ESC + one character (Alt+key)
+        # ESC + anything else: a bare Esc, then that key decoded normally
+        keys.append(ESC)
+        i += 1
 
     return keys
 

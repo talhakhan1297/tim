@@ -1,58 +1,60 @@
 import os
-import re
+import string
 import sys
-import tempfile
 import unittest
 
-from helpers import ALT_SCREEN, MAIN_PATH, SRC_DIR, TIM_PATH, last_cursor, run_in_pty
+from helpers import (ALT_SCREEN, FRAME_START, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
+                     UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, run_in_pty)
 
 UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
 CTRL_C = b"\x03"
 ESC = b"\x1b"
+ENTER = b"\r"
+BACKSPACE = b"\x7f"
+TAB = b"\t"
+ROWS = PTY_ROWS  # the Command field is the last Row
 
 
-class TempDir(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = self._tmp.name
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def make_file(self, name: str, content: str = "hello\n") -> str:
-        path = os.path.join(self.tmp, name)
-        with open(path, "w") as file:
-            file.write(content)
-        return path
-
-
-class TestIssue4EmptyFile(TempDir):
+class TestIssue4EmptyFile(TimCase):
     """Arrow keys in an empty file must not crash the editor."""
 
     def test_arrow_keys_in_empty_file(self):
-        path = self.make_file("empty.txt", "")
-        code, output, timed_out = run_in_pty(
-            [sys.executable, MAIN_PATH, path],
-            keys=[b"i", RIGHT, LEFT, DOWN, UP, CTRL_C],
-        )
-
-        self.assertFalse(timed_out, "editor did not quit")
-        self.assertNotIn("Traceback", output)
-        self.assertEqual(code, 0)
+        self.run_tim([b"i", RIGHT, LEFT, DOWN, UP, CTRL_C], content=b"")
 
 
-class TestWideCharactersAndTabsRefused(TempDir):
-    """Files with wide characters or tabs are refused before the editor opens."""
-
-    def assert_refused(self, content):
-        path = self.make_file("wide.txt", content)
+class RefusedFileCase(TimCase):
+    def assert_refused(self, content, message="[ERROR]"):
+        path = self.make_file("refused.txt", content)
         code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, path])
 
         self.assertFalse(timed_out)
-        self.assertIn("[ERROR]", output)
+        self.assertIn(message, output)
         self.assertNotIn("Traceback", output)
         self.assertNotIn(ALT_SCREEN.decode(), output)
         self.assertNotEqual(code, 0)
+
+
+class TestControlCharactersRefused(RefusedFileCase):
+    """Files with control characters other than the line endings are refused."""
+
+    def test_form_feed(self):
+        self.assert_refused(b"ok\na\x0cb\n",
+                            "[ERROR] Control characters are not supported (line 2)")
+
+    def test_next_line_character(self):
+        self.assert_refused("ok\nfine\nx\x85y\n".encode(),
+                            "[ERROR] Control characters are not supported (line 3)")
+
+    def test_lone_carriage_return_in_the_middle_of_a_line(self):
+        self.assert_refused(b"ok\nab\rcd\n",
+                            "[ERROR] Control characters are not supported (line 2)")
+
+    def test_tab_keeps_its_own_message(self):
+        self.assert_refused(b"ok\na\tb\n", "[ERROR] Tabs are not supported (line 2)")
+
+
+class TestWideCharactersAndTabsRefused(RefusedFileCase):
+    """Files with wide characters or tabs are refused before the editor opens."""
 
     def test_cjk_characters(self):
         self.assert_refused("hello\n日本語\n")
@@ -70,15 +72,12 @@ class TestWideCharactersAndTabsRefused(TempDir):
         self.assert_refused("a\tb\n")
 
     def test_narrow_non_ascii_still_opens(self):
-        path = self.make_file("cafe.txt", "café naïve\n")
-        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, path], keys=[CTRL_C])
+        output = self.run_tim([CTRL_C], content="café naïve\n")
 
         self.assertIn(ALT_SCREEN.decode(), output, "editor never opened")
-        self.assertFalse(timed_out, "editor did not quit")
-        self.assertEqual(code, 0)
 
 
-class TestIssue9BadArguments(TempDir):
+class TestIssue9BadArguments(TimCase):
     """Bad arguments give an error message, not a traceback, and never open the editor."""
 
     def assert_rejected(self, argv, message):
@@ -104,98 +103,60 @@ class TestIssue9BadArguments(TempDir):
         self.assert_rejected([sys.executable, MAIN_PATH, SRC_DIR], "[ERROR] Not a file")
 
 
-EXIT_ALT_SCREEN = "\x1b[?1049l"
-
-
-class TestKeyReading(TempDir):
+class TestKeyReading(TimCase):
     """Keys are read as raw-mode bytes, decoded into keys and handled in order."""
 
-    def run_tim(self, keys, content="hello\nworld\n"):
-        path = self.make_file("keys.txt", content)
-        return run_in_pty([sys.executable, MAIN_PATH, path], keys=keys)
-
-    def assert_quit_cleanly(self, code, output, timed_out):
-        self.assertFalse(timed_out, "editor did not quit")
-        self.assertNotIn("Traceback", output)
-        self.assertEqual(code, 0)
-        self.assertIn(EXIT_ALT_SCREEN, output, "terminal not restored")
-
     def test_ctrl_c_quits_and_restores_terminal(self):
-        self.assert_quit_cleanly(*self.run_tim([CTRL_C]))
+        self.run_tim([CTRL_C])
 
     def test_q_no_longer_quits(self):
-        code, output, timed_out = self.run_tim([b"q", b"i", RIGHT, CTRL_C])
+        output = self.run_tim([b"q", b"i", RIGHT, CTRL_C])
 
-        self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 2), "keys after q were not handled")
 
     def test_several_keys_in_one_write_are_handled_in_order(self):
         pasted = "qé".encode() + b"i" + RIGHT + RIGHT + RIGHT
-        code, output, timed_out = self.run_tim([pasted, CTRL_C])
+        output = self.run_tim([pasted, CTRL_C])
 
-        self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 4))
 
     def test_ctrl_c_in_the_same_write_as_other_keys_quits(self):
-        self.assert_quit_cleanly(*self.run_tim([b"i" + RIGHT + "é".encode() + CTRL_C + RIGHT]))
+        self.run_tim([b"i" + RIGHT + "é".encode() + CTRL_C + RIGHT])
 
     def test_multi_byte_character_split_across_two_writes(self):
         first, second = "é".encode()[:1], "é".encode()[1:]
-        code, output, timed_out = self.run_tim([first, second + b"i" + RIGHT, CTRL_C])
+        output = self.run_tim([first, second + b"i" + RIGHT, CTRL_C])
 
-        self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 2))
 
     def test_bare_esc_does_not_wait_for_more_keys(self):
-        code, output, timed_out = self.run_tim([ESC, b"i", RIGHT, CTRL_C])
+        output = self.run_tim([ESC, b"i", RIGHT, CTRL_C])
 
-        self.assert_quit_cleanly(code, output, timed_out)
         self.assertEqual(last_cursor(output), (1, 2), "the key after Esc was swallowed")
 
-    def test_unsupported_keys_are_ignored(self):
-        unsupported = {
-            "Delete": b"\x1b[3~",
-            "Home": b"\x1b[H",
-            "End": b"\x1b[F",
-            "Home (vt)": b"\x1b[1~",
-            "End (vt)": b"\x1b[4~",
-            "Home (ss3)": b"\x1bOH",
-            "End (ss3)": b"\x1bOF",
-            "F5": b"\x1b[15~",
-            "Ctrl+Right": b"\x1b[1;5C",
-            "Alt+x": b"\x1bx",
-            "Ctrl+A": b"\x01",
-        }
-        for name, sequence in unsupported.items():
-            with self.subTest(name):
-                code, output, timed_out = self.run_tim([b"i", sequence + RIGHT, CTRL_C])
+    def test_esc_then_a_command_in_one_write_runs_the_command(self):
+        self.run_tim([b"i", b"XY" + ESC + b":wq\r"], content=b"hello\nworld\n")
 
-                self.assert_quit_cleanly(code, output, timed_out)
+        self.assertEqual(self.file_on_disk(), b"XYhello\nworld")
+
+    def test_esc_then_ctrl_c_in_one_write_quits(self):
+        self.run_tim([b"i", ESC + CTRL_C])
+
+    def test_esc_esc_in_one_write_from_insert_mode_lands_in_command_mode(self):
+        output = self.run_tim([b"i", ESC + ESC, CTRL_C])
+
+        self.assertEqual(last_cursor(output), (ROWS, 1))
+
+    def test_unsupported_keys_are_ignored(self):
+        for name, sequence in UNSUPPORTED_KEYS.items():
+            with self.subTest(name):
+                output = self.run_tim([b"i", sequence + RIGHT, CTRL_C])
+
                 self.assertEqual(last_cursor(output), (1, 2))
 
 
-ROWS = 24  # run_in_pty's default terminal height; the Command field is the last Row
-COMMAND_FIELD_RE = re.compile(rf"\x1b\[{ROWS};1H\x1b\[2K([^\x1b]*)")
-
-
-def last_command_field(output: str) -> str:
-    """What the last frame in a pty run's output wrote into the Command field."""
-    matches = COMMAND_FIELD_RE.findall(output)
-    if not matches:
-        raise AssertionError(f"no Command field in output: {output!r}")
-    return matches[-1]
-
-
-class TestModesAndActions(TempDir):
+class TestModesAndActions(TimCase):
     """tim starts in COMMAND mode; `i` and `Esc` are Actions that switch modes."""
-
-    def run_tim(self, keys, content="hello\nworld\n"):
-        path = self.make_file("modes.txt", content)
-        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, path], keys=keys)
-        self.assertFalse(timed_out, "editor did not quit")
-        self.assertNotIn("Traceback", output)
-        self.assertEqual(code, 0)
-        return output
 
     def test_starts_in_command_mode_with_cursor_in_command_field(self):
         output = self.run_tim([CTRL_C])
@@ -246,29 +207,7 @@ class TestModesAndActions(TempDir):
         self.assertEqual(last_cursor(output), (2, 3))
 
 
-ENTER = b"\r"
-BACKSPACE = b"\x7f"
-
-
-class CommandModeCase(TempDir):
-    def run_tim(self, keys, content=b"hello\nworld\n"):
-        """Run tim on a file holding `content` (bytes); it must quit cleanly."""
-        self.path = os.path.join(self.tmp, "command.txt")
-        with open(self.path, "wb") as file:
-            file.write(content)
-        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, self.path], keys=keys)
-        self.assertFalse(timed_out, "editor did not quit")
-        self.assertNotIn("Traceback", output)
-        self.assertEqual(code, 0)
-        self.assertIn(EXIT_ALT_SCREEN, output, "terminal not restored")
-        return output
-
-    def file_on_disk(self) -> bytes:
-        with open(self.path, "rb") as file:
-            return file.read()
-
-
-class TestCommandField(CommandModeCase):
+class TestCommandField(TimCase):
     """In COMMAND mode, typing edits the Command field at the Command cursor."""
 
     def test_typed_characters_appear_in_the_command_field(self):
@@ -320,6 +259,11 @@ class TestCommandField(CommandModeCase):
         self.assertEqual(last_command_field(output), ":wq")
         self.assertEqual(last_cursor(output), (ROWS, 3))
 
+    def test_up_and_down_do_not_redraw_the_screen(self):
+        output = self.run_tim([UP, DOWN, UP, CTRL_C])
+
+        self.assertEqual(output.count(FRAME_START), 1, "only the first frame should be drawn")
+
 
     def test_i_clears_a_half_typed_command(self):
         output = self.run_tim([b":w", b"i", ESC, b"x", CTRL_C])
@@ -341,7 +285,7 @@ class TestCommandField(CommandModeCase):
         self.assertEqual(last_cursor(output), (ROWS, 3))
 
 
-class TestCommands(CommandModeCase):
+class TestCommands(TimCase):
     """`Enter` runs the Command in the Command field: `:w`, `:q` or `:wq`."""
 
     def test_w_saves_the_lines_without_a_final_newline(self):
@@ -399,6 +343,13 @@ class TestCommands(CommandModeCase):
 
         self.assertEqual(self.file_on_disk(), b"hello\nworld")
 
+    def test_crlf_file_opens_with_one_line_per_crlf_and_saves_with_newlines(self):
+        # X typed at the end of the second Line lands before the line ending
+        self.run_tim([b"i" + DOWN + RIGHT * 5 + b"X", ESC, b":wq", ENTER],
+                     content=b"hello\r\nworld\r\n\r\nend")
+
+        self.assertEqual(self.file_on_disk(), b"hello\nworldX\n\nend")
+
     def test_saving_an_empty_file_writes_an_empty_file(self):
         self.run_tim([b":wq", ENTER], content=b"")
 
@@ -410,10 +361,7 @@ class TestCommands(CommandModeCase):
         self.assertEqual(self.file_on_disk(), "café\nnaïve".encode())
 
 
-TAB = b"\t"
-
-
-class InsertEditingCase(CommandModeCase):
+class InsertEditingCase(TimCase):
     def edit(self, keys: bytes, content: bytes) -> bytes:
         """Press `i`, send `keys` in one write, then `Esc` and `:wq`; return the saved file."""
         self.run_tim([b"i" + keys, ESC, b":wq\r"], content=content)
@@ -522,28 +470,16 @@ class TestInsertModeInput(InsertEditingCase):
         self.assertEqual(self.file_on_disk(), b"hello\nworld\n")
 
     def test_unsupported_keys_between_typed_characters_insert_nothing(self):
-        unsupported = [
-            b"\x1b[3~",    # Delete
-            b"\x1b[H",     # Home
-            b"\x1b[F",     # End
-            b"\x1b[1~",    # Home (vt)
-            b"\x1b[4~",    # End (vt)
-            b"\x1bOH",     # Home (ss3)
-            b"\x1bOF",     # End (ss3)
-            b"\x1b[15~",   # F5
-            b"\x1b[1;5C",  # Ctrl+Right
-            b"\x1bx",      # Alt+x
-            b"\x01",       # Ctrl+A
-            b"\n",         # Ctrl+J
-        ]
-        typed = b"abcdefghijkl"
-        writes = [sequence + typed[i:i + 1] for i, sequence in enumerate(unsupported)]
+        # one letter typed after each unsupported key: a, b, c, ...
+        typed = string.ascii_lowercase[:len(UNSUPPORTED_KEYS)].encode()
+        writes = [sequence + typed[i:i + 1]
+                  for i, sequence in enumerate(UNSUPPORTED_KEYS.values())]
         self.run_tim([b"i"] + writes + [ESC, b":wq\r"], content=b"hello")
 
-        self.assertEqual(self.file_on_disk(), b"abcdefghijklhello")
+        self.assertEqual(self.file_on_disk(), typed + b"hello")
 
     def test_unsupported_keys_in_a_single_write_insert_nothing(self):
-        keys = b"a\x1b[3~b\x1b[Hc\x1b[Fd\x1b[15~e\x1bxf\x1bOHg\x01h"
+        keys = b"a\x1b[3~b\x1b[Hc\x1b[Fd\x1b[15~ef\x1bOHg\x01h"
         saved = self.edit(keys, content=b"hello")
 
         self.assertEqual(saved, b"abcdefghhello")
