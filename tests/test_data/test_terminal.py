@@ -49,13 +49,19 @@ class TerminalCase(unittest.TestCase):
     def terminal(self) -> Terminal:
         return Terminal(fd=self.slave, out=self.out)
 
-    def written(self) -> str:
-        """Everything written to the terminal so far, as the other end of the pty reads it."""
-        time.sleep(0.05)  # let the reader catch up
+    def assert_written(self, expected: str):
+        """
+        Assert the other end of the pty reads exactly `expected` next. Waits for
+        it to arrive (up to a second), so a slow reader under load is not a failure.
+        """
         output = b""
-        while not self.chunks.empty():
-            output += self.chunks.get()
-        return output.decode()
+        deadline = time.monotonic() + 1
+        while output != expected.encode() and time.monotonic() < deadline:
+            try:
+                output += self.chunks.get(timeout=0.01)
+            except queue.Empty:
+                pass
+        self.assertEqual(output.decode(), expected)
 
     def attributes(self) -> list:
         attributes = termios.tcgetattr(self.slave)
@@ -73,33 +79,33 @@ class TestEnteringAndLeaving(TerminalCase):
     def test_entering_switches_to_raw_mode_and_a_clear_alternate_screen(self):
         with self.terminal():
             self.assertTrue(self.in_raw_mode())
-            self.assertEqual(self.written(), ENTER_ALT_SCREEN + CLEAR)
+            self.assert_written(ENTER_ALT_SCREEN + CLEAR)
 
     def test_leaving_restores_the_terminal(self):
         with self.terminal():
-            self.written()
+            self.assert_written(ENTER_ALT_SCREEN + CLEAR)
 
         self.assertEqual(self.attributes(), self.attributes_before)
-        self.assertEqual(self.written(), EXIT_ALT_SCREEN + SHOW_CURSOR)
+        self.assert_written(EXIT_ALT_SCREEN + SHOW_CURSOR)
 
     def test_leaving_through_an_exception_restores_the_terminal(self):
         with self.assertRaises(ZeroDivisionError):
             with self.terminal():
-                self.written()
+                self.assert_written(ENTER_ALT_SCREEN + CLEAR)
                 1 / 0
 
         self.assertEqual(self.attributes(), self.attributes_before)
-        self.assertEqual(self.written(), EXIT_ALT_SCREEN + SHOW_CURSOR)
+        self.assert_written(EXIT_ALT_SCREEN + SHOW_CURSOR)
 
 
 class TestWriting(TerminalCase):
 
     def test_a_written_frame_reaches_the_terminal(self):
         with self.terminal() as terminal:
-            self.written()
+            self.assert_written(ENTER_ALT_SCREEN + CLEAR)
             terminal.write("\x1b[Hhello")
 
-            self.assertEqual(self.written(), "\x1b[Hhello")
+            self.assert_written("\x1b[Hhello")
 
 
 class TestReadingKeyPresses(TerminalCase):
