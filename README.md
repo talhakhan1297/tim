@@ -86,7 +86,7 @@ Esc                 back to COMMAND mode
 Run this once from the project root to make the tests executable:
 
 ```bash
-chmod +x tim
+chmod +x tests.sh
 ```
 
 From the project root:
