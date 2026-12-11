@@ -6,7 +6,7 @@ import termios
 import tty
 
 from data import opened_file
-from presentation.render import render
+from presentation.view import render
 from domain.characters import first_refusal
 from domain.editor import Editor
 from domain.keys import Key, KeyDecoder

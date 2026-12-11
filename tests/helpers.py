@@ -71,13 +71,13 @@ class Frame:
 
 def render_frame(editor: Editor, cols: int, rows: int) -> Frame:
     """Render `editor` on a fake terminal of cols x rows and parse what was written."""
-    from presentation import render
+    from presentation import view
 
     out = io.StringIO()
-    with mock.patch.object(render.os, "get_terminal_size",
+    with mock.patch.object(view.os, "get_terminal_size",
                            return_value=os.terminal_size((cols, rows))), \
-            mock.patch.object(render.sys, "stdout", out):
-        render.render(editor)
+            mock.patch.object(view.sys, "stdout", out):
+        view.render(editor)
     return Frame(out.getvalue(), usable_text_rows=rows - 2)
 
 

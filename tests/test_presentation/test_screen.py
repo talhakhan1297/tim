@@ -9,7 +9,7 @@ import helpers
 from domain.editor import Editor, Mode
 from domain.text import Text
 from helpers import VISIBLE_ROW_RE, make_command_field, render_frame
-from presentation import render
+from presentation import view
 
 
 def editor_in_insert_mode(scroll=0, **editor_args) -> Editor:
@@ -17,7 +17,7 @@ def editor_in_insert_mode(scroll=0, **editor_args) -> Editor:
     An Editor in INSERT mode, so the terminal cursor is on the Cursor; the
     renderer's scroll starts at `scroll`.
     """
-    render.scroll = scroll
+    view.scroll = scroll
     return helpers.make_editor(**{"mode": Mode.INSERT, **editor_args})
 
 
@@ -37,7 +37,7 @@ class TestIssue1ScrollAppliedSameFrame(unittest.TestCase):
             editor.text.cy = cy
             frame = render_frame(editor, cols=21, rows=22)
 
-        self.assertEqual(render.scroll, 1)
+        self.assertEqual(view.scroll, 1)
         self.assertEqual(frame.row(1), "line1")
         self.assertEqual(frame.row(20), "line20")
         self.assertEqual(frame.cursor, (20, 1))
@@ -52,7 +52,7 @@ class TestIssue2CursorOnWrappedLineWithoutScroll(unittest.TestCase):
         frame = render_frame(editor, COLS, ROWS)
 
         self.assertEqual(frame.cursor, (2, 3))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
     def test_cursor_in_first_segment_of_three_row_line(self):
         # "a"*25 wraps into rows 1-3; cx=0 is row 1, col 1
@@ -60,7 +60,7 @@ class TestIssue2CursorOnWrappedLineWithoutScroll(unittest.TestCase):
         frame = render_frame(editor, COLS, ROWS)
 
         self.assertEqual(frame.cursor, (1, 1))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
 
 class TestIssue3ScrollUpOntoWrappedLine(unittest.TestCase):
@@ -82,7 +82,7 @@ class TestIssue3ScrollUpOntoWrappedLine(unittest.TestCase):
 
         self.assertEqual(frame.row(1), "a" * 10)
         self.assertEqual(frame.cursor, (1, 1))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
     def test_up_onto_wrapped_line_cursor_in_later_segment(self):
         self.editor.text.cy = 0
@@ -103,10 +103,10 @@ W, H = COLS - 1, ROWS - 2  # wrap width and number of text rows for COLS x ROWS
 def render_raw(editor: Editor, cols: int, rows: int):
     """Render `editor` and return (raw output, mock stdout) without parsing."""
     out = mock.MagicMock()
-    with mock.patch.object(render.os, "get_terminal_size",
+    with mock.patch.object(view.os, "get_terminal_size",
                            return_value=os.terminal_size((cols, rows))), \
-            mock.patch.object(render.sys, "stdout", out):
-        render.render(editor)
+            mock.patch.object(view.sys, "stdout", out):
+        view.render(editor)
     raw = "".join(call.args[0] for call in out.write.call_args_list)
     return raw, out
 
@@ -237,9 +237,9 @@ class TestTinyTerminal(RenderCase):
         self.assert_only_clears(0, 0)
 
     def test_does_not_change_scroll(self):
-        render.scroll = 4
+        view.scroll = 4
         render_raw(self.editor, 1, 1)
-        self.assertEqual(render.scroll, 4)
+        self.assertEqual(view.scroll, 4)
 
     def test_smallest_usable_size_renders_normally(self):
         # 2 x 3 -> wrap width 1, one text row
@@ -372,7 +372,7 @@ class TestCursorPosition(RenderCase):
         editor = editor_in_insert_mode(lines=lines, cy=0, cx=W)
         frame = render_frame(editor, COLS, ROWS)
         self.assertEqual(frame.cursor, (2, 1))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
     def test_last_character_of_wrapped_line(self):
         editor = editor_in_insert_mode(lines=["a" * 20], cy=0, cx=19)
@@ -390,7 +390,7 @@ class TestCursorPosition(RenderCase):
                 editor = editor_in_insert_mode(lines=lines, cy=1, cx=cx)
                 frame = render_frame(editor, COLS, ROWS)
                 self.assert_cursor_on_char(frame, lines, 1, cx, W, H)
-                self.assertEqual(render.scroll, 0)
+                self.assertEqual(view.scroll, 0)
 
     def test_width_one(self):
         editor = editor_in_insert_mode(lines=["abc"], cy=0, cx=2)
@@ -439,7 +439,7 @@ class TestCursorPastEndOfLine(RenderCase):
         editor = editor_in_insert_mode(lines=lines, cy=H - 1, cx=W)
         frame = render_frame(editor, COLS, ROWS)
         self.assertEqual(frame.cursor, (H, COLS))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
     def test_full_row_line_taller_than_the_screen(self):
         # 100 chars -> 10 full rows on an 8-row text area; the last row is shown
@@ -447,7 +447,7 @@ class TestCursorPastEndOfLine(RenderCase):
         editor = editor_in_insert_mode(lines=lines, cy=0, cx=100)
         frame = render_frame(editor, COLS, ROWS)
         self.assertEqual(frame.cursor, (H, COLS))
-        self.assertEqual(render.scroll, 2)
+        self.assertEqual(view.scroll, 2)
         self.assertEqual(frame.row(H), lines[0][90:])
 
 
@@ -466,7 +466,7 @@ class TestScrollDown(RenderCase):
             with self.subTest(cy=cy):
                 editor = editor_in_insert_mode(lines=lines, cy=cy)
                 frame = render_frame(editor, COLS, ROWS)
-                self.assertEqual(render.scroll, 0)
+                self.assertEqual(view.scroll, 0)
                 self.assertEqual(frame.cursor, (cy + 1, 1))
 
     def test_no_scroll_while_cursor_is_on_screen(self):
@@ -474,13 +474,13 @@ class TestScrollDown(RenderCase):
             with self.subTest(cy=cy):
                 self.editor.text.cy = cy
                 frame = render_frame(self.editor, COLS, ROWS)
-                self.assertEqual(render.scroll, 0)
+                self.assertEqual(view.scroll, 0)
                 self.assertEqual(frame.cursor, (cy + 1, 1))
 
     def test_one_line_past_bottom_scrolls_by_one(self):
         self.editor.text.cy = H
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 1)
+        self.assertEqual(view.scroll, 1)
         self.assertEqual(frame.row(1), "L1")
         self.assertEqual(frame.row(H), f"L{H}")
         self.assertEqual(frame.cursor, (H, 1))
@@ -491,31 +491,31 @@ class TestScrollDown(RenderCase):
                 self.editor.text.cy = cy
                 frame = render_frame(self.editor, COLS, ROWS)
                 expected_scroll = max(0, cy - (H - 1))
-                self.assertEqual(render.scroll, expected_scroll)
+                self.assertEqual(view.scroll, expected_scroll)
                 self.assert_view_matches_scroll(frame, self.lines, W, H, expected_scroll)
                 self.assertEqual(frame.cursor, (min(cy + 1, H), 1))
 
     def test_jump_to_last_line(self):
         self.editor.text.cy = 19
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 19 - (H - 1))
+        self.assertEqual(view.scroll, 19 - (H - 1))
         self.assertEqual(frame.row(H), "L19")
         self.assertEqual(frame.cursor, (H, 1))
 
     def test_scrolled_view_with_cursor_in_middle_keeps_scroll(self):
         # rows 5..12 are on screen, line 8 is on screen row 4
-        render.scroll = 5
+        view.scroll = 5
         self.editor.text.cy = 8
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 5)
+        self.assertEqual(view.scroll, 5)
         self.assertEqual(frame.row(1), "L5")
         self.assertEqual(frame.cursor, (4, 1))
 
     def test_scrolled_view_with_cursor_on_bottom_row_keeps_scroll(self):
-        render.scroll = 5
+        view.scroll = 5
         self.editor.text.cy = 5 + H - 1
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 5)
+        self.assertEqual(view.scroll, 5)
         self.assertEqual(frame.cursor, (H, 1))
 
     def test_down_onto_wrapped_line_shows_all_of_it(self):
@@ -523,7 +523,7 @@ class TestScrollDown(RenderCase):
         lines = [f"L{i}" for i in range(H)] + ["a" * 25] + ["after"] * 5
         editor = editor_in_insert_mode(lines=lines, cy=H, cx=0, scroll=0)
         frame = render_frame(editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 3)
+        self.assertEqual(view.scroll, 3)
         self.assertEqual(frame.row(H - 2), "a" * 10)
         self.assertEqual(frame.row(H), "a" * 5)
         self.assertEqual(frame.cursor, (H - 2, 1))
@@ -540,7 +540,7 @@ class TestScrollDown(RenderCase):
         render_frame(editor, COLS, ROWS)
         editor.text.cy = H + 1
         frame = render_frame(editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 4)
+        self.assertEqual(view.scroll, 4)
         self.assertEqual(frame.row(H), "after")
         self.assertEqual(frame.cursor, (H, 1))
 
@@ -555,58 +555,58 @@ class TestScrollUp(RenderCase):
         self.editor = editor_in_insert_mode(lines=self.lines)
 
     def test_up_past_top_scrolls_by_one(self):
-        render.scroll = 5
+        view.scroll = 5
         self.editor.text.cy = 4
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 4)
+        self.assertEqual(view.scroll, 4)
         self.assertEqual(frame.row(1), "L4")
         self.assertEqual(frame.cursor, (1, 1))
 
     def test_up_to_first_line(self):
-        render.scroll = 1
+        view.scroll = 1
         self.editor.text.cy = 0
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
         self.assertEqual(frame.row(1), "L0")
         self.assertEqual(frame.cursor, (1, 1))
 
     def test_up_within_screen_keeps_scroll(self):
-        render.scroll = 5
+        view.scroll = 5
         self.editor.text.cy = 6
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 5)
+        self.assertEqual(view.scroll, 5)
         self.assertEqual(frame.cursor, (2, 1))
 
     def test_up_onto_top_row_keeps_scroll(self):
-        render.scroll = 5
+        view.scroll = 5
         self.editor.text.cy = 5
         frame = render_frame(self.editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 5)
+        self.assertEqual(view.scroll, 5)
         self.assertEqual(frame.cursor, (1, 1))
 
     def test_pressing_up_through_whole_file_from_the_bottom(self):
         last = len(self.lines) - 1
         self.editor.text.cy = last
         render_frame(self.editor, COLS, ROWS)
-        top = render.scroll
+        top = view.scroll
 
         for cy in range(last, -1, -1):
             with self.subTest(cy=cy):
                 self.editor.text.cy = cy
                 frame = render_frame(self.editor, COLS, ROWS)
                 top = min(top, cy)
-                self.assertEqual(render.scroll, top)
+                self.assertEqual(view.scroll, top)
                 self.assert_view_matches_scroll(frame, self.lines, W, H, top)
                 self.assertEqual(frame.cursor, (cy - top + 1, 1))
 
     def test_jump_far_above_the_screen(self):
         # cursor jumps from the bottom of the file to line 2 in one step
-        render.scroll = 12
+        view.scroll = 12
         self.editor.text.cy = 2
         frame = render_frame(self.editor, COLS, ROWS)
         self.assertEqual(frame.row(1), "L2")
         self.assertEqual(frame.cursor, (1, 1))
-        self.assertEqual(render.scroll, 2)
+        self.assertEqual(view.scroll, 2)
 
     def test_up_onto_two_row_line(self):
         lines = ["L0", "b" * 15] + [f"L{i}" for i in range(2, 20)]
@@ -616,7 +616,7 @@ class TestScrollUp(RenderCase):
         frame = render_frame(editor, COLS, ROWS)
         self.assertEqual(frame.row(1), "b" * 10)
         self.assertEqual(frame.cursor, (1, 1))
-        self.assertEqual(render.scroll, 1)
+        self.assertEqual(view.scroll, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -633,7 +633,7 @@ class TestLineTallerThanScreen(RenderCase):
         frame = render_frame(editor, COLS, ROWS)
         self.assert_cursor_on_char(frame, self.lines, 0, 0, W, H)
         self.assertEqual(frame.cursor, (1, 1))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
     def test_every_position_has_cursor_on_its_character(self):
         for cx in range(0, 100, 7):
@@ -641,7 +641,7 @@ class TestLineTallerThanScreen(RenderCase):
                 editor = editor_in_insert_mode(lines=self.lines, cy=0, cx=cx)
                 frame = render_frame(editor, COLS, ROWS)
                 self.assert_cursor_on_char(frame, self.lines, 0, cx, W, H)
-                self.assert_view_matches_scroll(frame, self.lines, W, H, render.scroll)
+                self.assert_view_matches_scroll(frame, self.lines, W, H, view.scroll)
 
 
 # ---------------------------------------------------------------------------
@@ -653,10 +653,10 @@ class TestResize(RenderCase):
         lines = [f"L{i}" for i in range(20)]
         editor = editor_in_insert_mode(lines=lines, cy=10)
         render_frame(editor, 11, 22)  # 20 text rows, no scroll
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
         frame = render_frame(editor, COLS, ROWS)  # now only 8 text rows
-        self.assertEqual(render.scroll, 10 - (H - 1))
+        self.assertEqual(view.scroll, 10 - (H - 1))
         self.assertEqual(frame.row(H), "L10")
         self.assertEqual(frame.cursor, (H, 1))
 
@@ -664,12 +664,12 @@ class TestResize(RenderCase):
         lines = [f"L{i}" for i in range(12)]
         editor = editor_in_insert_mode(lines=lines, cy=11)
         render_frame(editor, COLS, ROWS)
-        self.assertGreater(render.scroll, 0)
+        self.assertGreater(view.scroll, 0)
 
         frame = render_frame(editor, 11, 30)  # 28 text rows: whole file fits
         self.assert_view_matches_scroll(frame, lines, W, 28, 0)
         self.assertEqual(frame.cursor, (12, 1))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
     def test_stale_scroll_with_short_file(self):
         lines = ["a", "b", "c"]
@@ -677,7 +677,7 @@ class TestResize(RenderCase):
         frame = render_frame(editor, COLS, ROWS)
         self.assertEqual(frame.row(1), "a")
         self.assertEqual(frame.cursor, (1, 1))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
     def test_terminal_narrows_and_line_starts_wrapping(self):
         lines = ["a" * 15, "bc"]
@@ -686,7 +686,7 @@ class TestResize(RenderCase):
 
         frame = render_frame(editor, COLS, ROWS)  # width 10: line 0 now takes 2 rows
         self.assertEqual(frame.cursor, (3, 2))
-        self.assertEqual(render.scroll, 0)
+        self.assertEqual(view.scroll, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -710,11 +710,11 @@ class TestWalkThroughFile(RenderCase):
             frame = render_frame(editor, cols, rows)
             try:
                 self.assert_cursor_on_char(frame, lines, cy, cx, width, height)
-                self.assert_view_matches_scroll(frame, lines, width, height, render.scroll)
+                self.assert_view_matches_scroll(frame, lines, width, height, view.scroll)
             except AssertionError as error:
                 direction = "down" if step < len(lines) else "up"
                 self.fail(f"step {step} (moving {direction}) cy={cy} cx={cx} "
-                          f"scroll={render.scroll} cursor={frame.cursor}: {error}")
+                          f"scroll={view.scroll} cursor={frame.cursor}: {error}")
 
     def test_down_then_up_at_line_start(self):
         self.walk(COLS, ROWS, lambda line: 0)
@@ -802,13 +802,13 @@ class TestCommandField(RenderCase):
         editor = editor_in_insert_mode(lines=lines, cy=15, mode=Mode.COMMAND,
             command_field=make_command_field(":"))
         frame = render_frame(editor, COLS, ROWS)
-        self.assertEqual(render.scroll, 15 - (H - 1))
+        self.assertEqual(view.scroll, 15 - (H - 1))
         self.assertEqual(frame.row(H), "L15")
 
 
 class TestModesOnScreen(RenderCase):
     def test_initial_state_is_command_mode_with_cursor_in_command_field(self):
-        render.scroll = 0
+        view.scroll = 0
         editor = Editor(Text(["hello", "world"]), save=lambda lines: True)
         raw, _ = render_raw(editor, COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], "")
@@ -866,17 +866,17 @@ class TestStateAndRepeatRenders(RenderCase):
             with self.subTest(name):
                 editor = editor_in_insert_mode(**copy.deepcopy(scenario))
                 render_frame(editor, COLS, ROWS)
-                self.assertGreaterEqual(render.scroll, 0)
+                self.assertGreaterEqual(view.scroll, 0)
 
     def test_rendering_twice_gives_the_same_screen(self):
         for name, scenario in self.SCENARIOS.items():
             with self.subTest(name):
                 editor = editor_in_insert_mode(**copy.deepcopy(scenario))
                 first = render_frame(editor, COLS, ROWS)
-                first_scroll = render.scroll
+                first_scroll = view.scroll
                 second = render_frame(editor, COLS, ROWS)
                 self.assertEqual(second.raw, first.raw)
-                self.assertEqual(render.scroll, first_scroll)
+                self.assertEqual(view.scroll, first_scroll)
 
 
 if __name__ == "__main__":
