@@ -414,62 +414,8 @@ class TestInsertTyping(InsertEditingCase):
         self.assertEqual(saved, b"a    Xb")
 
 
-class TestInsertEnter(InsertEditingCase):
-    """`Enter` splits the Line at the Cursor."""
-
-    def test_enter_splits_the_line_and_puts_the_cursor_at_the_start_of_the_second(self):
-        saved = self.edit(RIGHT * 2 + ENTER + b"X", content=b"hello\nworld")
-
-        self.assertEqual(saved, b"he\nXllo\nworld")
-
-    def test_enter_at_the_end_of_a_line_creates_an_empty_line_below(self):
-        saved = self.edit(RIGHT * 2 + ENTER, content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\n\ncd")
-
-    def test_enter_at_the_end_of_the_last_line(self):
-        saved = self.edit(RIGHT * 2 + ENTER + b"X", content=b"ab")
-
-        self.assertEqual(saved, b"ab\nX")
-
-    def test_enter_at_the_start_of_a_line_puts_an_empty_line_above(self):
-        saved = self.edit(DOWN + ENTER + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\n\nXcd")
-
-    def test_enter_in_an_empty_file(self):
-        saved = self.edit(ENTER + ENTER, content=b"")
-
-        self.assertEqual(saved, b"\n\n")
-
-
-class TestInsertBackspace(InsertEditingCase):
-    """`Backspace` deletes before the Cursor, or joins the Line onto the previous one."""
-
-    def test_backspace_deletes_the_character_before_the_cursor(self):
-        saved = self.edit(RIGHT * 3 + BACKSPACE + b"X", content=b"hello")
-
-        self.assertEqual(saved, b"heXlo")
-
-    def test_backspace_past_the_end_of_a_line_deletes_its_last_character(self):
-        saved = self.edit(RIGHT * 5 + BACKSPACE + BACKSPACE + b"X", content=b"hello\nworld")
-
-        self.assertEqual(saved, b"helX\nworld")
-
-    def test_backspace_at_the_start_of_a_line_joins_it_onto_the_previous_one(self):
-        saved = self.edit(DOWN + BACKSPACE + b"X", content=b"ab\ncd\nef")
-
-        self.assertEqual(saved, b"abXcd\nef")
-
-    def test_backspace_removes_an_empty_line(self):
-        saved = self.edit(DOWN + BACKSPACE + b"X", content=b"ab\n\ncd")
-
-        self.assertEqual(saved, b"abX\ncd")
-
-    def test_backspace_at_the_start_of_the_first_line_does_nothing(self):
-        saved = self.edit(BACKSPACE + BACKSPACE + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"Xab\ncd")
+class TestInsertEnterAndBackspace(InsertEditingCase):
+    """`Enter` and `Backspace` reach the Text; their rules are tested in test_text.py."""
 
     def test_backspace_undoes_enter(self):
         saved = self.edit(RIGHT * 2 + ENTER + BACKSPACE + b"X", content=b"hello")
@@ -523,76 +469,6 @@ class TestInsertModeInput(InsertEditingCase):
         output = self.run_tim([b"i", RIGHT * 79, CTRL_C], content=b"a" * 79 + b"\nb")
 
         self.assertEqual(last_cursor(output), (1, 80))
-
-
-class TestInsertMovingTheCursor(InsertEditingCase):
-    """Arrow keys move the Cursor from 0 to the Line's length inclusive."""
-
-    def test_right_moves_up_to_one_past_the_last_character(self):
-        saved = self.edit(RIGHT * 3 + b"X", content=b"abc\ndef")
-
-        self.assertEqual(saved, b"abcX\ndef")
-
-    def test_right_at_the_end_of_a_line_moves_to_the_start_of_the_next(self):
-        saved = self.edit(RIGHT * 3 + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\nXcd")
-
-    def test_right_at_the_end_of_the_last_line_does_nothing(self):
-        saved = self.edit(RIGHT * 5 + b"X", content=b"ab")
-
-        self.assertEqual(saved, b"abX")
-
-    def test_left_at_the_start_of_a_line_moves_past_the_end_of_the_previous(self):
-        saved = self.edit(DOWN + LEFT + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"abX\ncd")
-
-    def test_left_at_the_start_of_the_first_line_does_nothing(self):
-        saved = self.edit(LEFT + LEFT + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"Xab\ncd")
-
-    def test_down_keeps_the_column_when_the_next_line_is_long_enough(self):
-        saved = self.edit(RIGHT * 3 + DOWN + b"X", content=b"abcdef\nghijkl")
-
-        self.assertEqual(saved, b"abcdef\nghiXjkl")
-
-    def test_down_onto_a_shorter_line_moves_past_its_last_character(self):
-        saved = self.edit(RIGHT * 5 + DOWN + b"X", content=b"abcdef\ngh")
-
-        self.assertEqual(saved, b"abcdef\nghX")
-
-    def test_down_from_past_the_end_onto_a_line_of_the_same_length(self):
-        saved = self.edit(RIGHT * 2 + DOWN + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\ncdX")
-
-    def test_up_keeps_the_column_when_the_line_above_is_long_enough(self):
-        saved = self.edit(DOWN + RIGHT * 2 + UP + b"X", content=b"abcdef\nghijkl")
-
-        self.assertEqual(saved, b"abXcdef\nghijkl")
-
-    def test_up_onto_a_shorter_line_moves_past_its_last_character(self):
-        saved = self.edit(DOWN + RIGHT * 5 + UP + b"X", content=b"ab\nghijkl")
-
-        self.assertEqual(saved, b"abX\nghijkl")
-
-    def test_up_onto_an_empty_line(self):
-        saved = self.edit(DOWN + RIGHT * 2 + UP + b"X", content=b"\nghijkl")
-
-        self.assertEqual(saved, b"X\nghijkl")
-
-    def test_up_on_the_first_line_does_nothing(self):
-        saved = self.edit(RIGHT + UP + b"X", content=b"abc\ndef")
-
-        self.assertEqual(saved, b"aXbc\ndef")
-
-    def test_down_on_the_last_line_does_nothing(self):
-        saved = self.edit(DOWN + RIGHT + DOWN + b"X", content=b"abc\ndef")
-
-        self.assertEqual(saved, b"abc\ndXef")
-
 
 
 if __name__ == "__main__":

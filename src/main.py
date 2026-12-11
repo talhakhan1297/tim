@@ -8,6 +8,7 @@ import unicodedata
 
 from render import render
 from state import state
+from text import Text
 from input_handler import input_handler
 
 fd = sys.stdin.fileno()
@@ -89,7 +90,7 @@ def read_file():
                 print(f"[ERROR] Control characters are not supported (line {line_number})")
                 sys.exit(1)
 
-    state["lines"] = lines
+    state["text"] = Text(lines)
 
 
 def loop():

@@ -24,26 +24,28 @@ def render():
         sys.stdout.flush()
         return
 
+    text = state["text"]
+
     # 0-based rows. start and end of cy's wrapped version in file_rows.
     wrapped_line_start = 0
     wrapped_line_end = 0
-    for index, line in enumerate(state["lines"]):
-        if index == state["cy"]:
+    for index, line in enumerate(text.lines):
+        if index == text.cy:
             wrapped_line_start = len(file_rows)
 
         file_rows.extend(wrap(line, useable_text_cols))
 
-        if index == state["cy"]:
+        if index == text.cy:
             wrapped_line_end = len(file_rows) - 1
 
     # Cursor's row offset within its line and its column on screen
-    cursor_row_in_line = state["cx"] // useable_text_cols
-    tcursor_col = state["cx"] % useable_text_cols + 1
+    cursor_row_in_line = text.cx // useable_text_cols
+    tcursor_col = text.cx % useable_text_cols + 1
 
     # Cursor past the end of a line that exactly fills its last row: keep it
     # on that row, in the column just past the wrap width (the last column)
-    cursor_line_length = len(state["lines"][state["cy"]]) if state["lines"] else 0
-    if (state["cx"] == cursor_line_length and cursor_line_length > 0
+    cursor_line_length = len(text.lines[text.cy]) if text.lines else 0
+    if (text.cx == cursor_line_length and cursor_line_length > 0
             and cursor_line_length % useable_text_cols == 0):
         cursor_row_in_line -= 1
         tcursor_col = useable_text_cols + 1

@@ -22,14 +22,17 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 import state as state_module  # noqa: E402
+from text import Text  # noqa: E402
 
 _INITIAL_STATE = copy.deepcopy(state_module.state)
 
 
-def reset_state(**overrides):
-    # render/input_handler hold a reference to this same dict, so mutate it
+def reset_state(lines=None, cy=0, cx=0, **overrides):
+    # render/input_handler hold a reference to this same dict, so mutate it;
+    # lines, cy and cx build the Text (the Lines and the Cursor)
     state_module.state.clear()
     state_module.state.update(copy.deepcopy(_INITIAL_STATE))
+    state_module.state["text"] = Text([""] if lines is None else lines, cy, cx)
     state_module.state.update(overrides)
     return state_module.state
 

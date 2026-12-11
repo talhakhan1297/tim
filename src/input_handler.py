@@ -81,7 +81,7 @@ def run_command(command):
 def save_file():
     # the Lines joined by newlines, with no newline added at the end
     with open(state["file_path"], "w") as file:
-        file.write("\n".join(state["lines"]))
+        file.write("\n".join(state["text"].lines))
 
 
 def clear_command_field():
@@ -116,52 +116,32 @@ def handle_insert_mode_key(key):
         state["mode"] = Mode.COMMAND
         state["needs_redraw"] = True
     elif isinstance(key, ArrowKey):
-        move_cursor(key)
+        move_cursor(state["text"], key)
         state["needs_redraw"] = True
     elif key == TAB:  # 4 spaces, no tab characters in the file
-        insert_into_line("    ")
+        state["text"].insert("    ")
         state["needs_redraw"] = True
     elif key == ENTER:
-        split_line()
+        state["text"].split_line()
         state["needs_redraw"] = True
     elif key == BACKSPACE:
-        delete_from_line()
+        state["text"].delete_before_cursor()
         state["needs_redraw"] = True
     elif is_typeable(key):
-        insert_into_line(key)
+        state["text"].insert(key)
         state["needs_redraw"] = True
 
 
-def delete_from_line():
-    cy, cx = state["cy"], state["cx"]
-    line = state["lines"][cy]
-
-    if cx > 0:  # delete the character before the Cursor
-        state["lines"][cy] = line[:cx - 1] + line[cx:]
-        state["cx"] = cx - 1
-        return
-
-    if cy == 0:  # start of the first line: nothing before it
-        return
-
-    # start of a line: join it onto the end of the previous line
-    previous_line = state["lines"][cy - 1]
-    state["lines"][cy - 1:cy + 1] = [previous_line + line]
-    state["cy"], state["cx"] = cy - 1, len(previous_line)
-
-
-def split_line():
-    # the text after the Cursor becomes a new line below; the Cursor goes to its start
-    cy, cx = state["cy"], state["cx"]
-    line = state["lines"][cy]
-    state["lines"][cy:cy + 1] = [line[:cx], line[cx:]]
-    state["cy"], state["cx"] = cy + 1, 0
-
-
-def insert_into_line(text):
-    line, position = state["lines"][state["cy"]], state["cx"]
-    state["lines"][state["cy"]] = line[:position] + text + line[position:]
-    state["cx"] = position + len(text)
+def move_cursor(text, pressed_key: ArrowKey):
+    match pressed_key:
+        case ArrowKey.RIGHT:
+            text.move_right()
+        case ArrowKey.LEFT:
+            text.move_left()
+        case ArrowKey.DOWN:
+            text.move_down()
+        case ArrowKey.UP:
+            text.move_up()
 
 
 def decode_keys(text: str) -> list:
@@ -207,53 +187,3 @@ def decode_keys(text: str) -> list:
         i += 1
 
     return keys
-
-
-def move_cursor(pressed_key: ArrowKey):
-    total_lines = len(state["lines"])
-    if total_lines == 0:
-        return
-
-    y_last_index = total_lines - 1
-    current_line_length = len(state["lines"][state["cy"]])
-
-    match(pressed_key):
-        case ArrowKey.RIGHT:
-            # the Cursor may sit one position past the last character
-            if state["cy"] == y_last_index and state["cx"] == current_line_length:
-                return
-
-            if state["cx"] < current_line_length:
-                state["cx"] += 1
-                return
-
-            state["cy"] += 1
-            state["cx"] = 0
-
-        case ArrowKey.DOWN:
-            if state["cy"] == y_last_index:
-                return
-
-            state["cy"] += 1
-            # keep the column, or go past the last character of a shorter line
-            state["cx"] = min(state["cx"], len(state["lines"][state["cy"]]))
-
-        case ArrowKey.UP:
-            if state["cy"] == 0:
-                return
-
-            state["cy"] -= 1
-            # keep the column, or go past the last character of a shorter line
-            state["cx"] = min(state["cx"], len(state["lines"][state["cy"]]))
-
-        case ArrowKey.LEFT:
-            if state["cy"] == 0 and state["cx"] == 0:
-                return
-
-            if state["cx"] > 0:
-                state["cx"] -= 1
-                return
-
-            # to the end of the previous line, past its last character
-            state["cy"] -= 1
-            state["cx"] = len(state["lines"][state["cy"]])
