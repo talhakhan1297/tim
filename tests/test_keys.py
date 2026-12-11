@@ -21,7 +21,8 @@ class TestCommandField(unittest.TestCase):
     """In COMMAND mode, typing edits the Command field at the Command cursor."""
 
     def assert_command_field(self, state, command, command_cursor):
-        self.assertEqual((state["command"], state["command_cursor"]), (command, command_cursor))
+        field = state["command_field"]
+        self.assertEqual((field.text, field.cursor), (command, command_cursor))
 
     def test_typed_characters_go_into_the_command_field(self):
         self.assert_command_field(press(b":", b"w", b"x"), ":wx", 3)

@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 import helpers
-from helpers import VISIBLE_ROW_RE, render_frame
+from helpers import VISIBLE_ROW_RE, make_command_field, render_frame
 from state import Mode
 
 
@@ -734,36 +734,41 @@ class TestWalkThroughFile(RenderCase):
 
 class TestCommandField(RenderCase):
     def test_last_row_is_empty_when_no_command(self):
-        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND, command="")
+        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND,
+            command_field=make_command_field(""))
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], "")
 
     def test_last_row_shows_command(self):
-        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND, command=":wq")
+        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND,
+            command_field=make_command_field(":wq"))
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], ":wq")
 
     def test_long_command_is_cut_to_text_width(self):
-        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND, command=":" + "x" * 30)
+        reset_state_in_insert_mode(lines=["hi"], mode=Mode.COMMAND,
+            command_field=make_command_field(":" + "x" * 30))
         raw, _ = render_raw(COLS, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], (":" + "x" * 30)[:W])
 
     def test_insert_mode_cursor_stays_in_text_even_with_a_command(self):
-        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.INSERT, command=":w")
+        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.INSERT,
+            command_field=make_command_field(":w"))
         self.assertEqual(render_frame(COLS, ROWS).cursor, (1, 4))
 
     def test_command_mode_empty_command_cursor(self):
-        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.COMMAND, command="")
+        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.COMMAND,
+            command_field=make_command_field(""))
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 1))
 
     def test_command_mode_cursor_after_command(self):
-        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.COMMAND, command=":wq",
-                    command_cursor=3)
+        reset_state_in_insert_mode(lines=["hello"], cx=3, mode=Mode.COMMAND,
+            command_field=make_command_field(":wq", cursor=3))
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 4))
 
     def test_command_mode_cursor_with_long_command_stays_on_screen(self):
-        reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30,
-                    command_cursor=31)
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND,
+            command_field=make_command_field(":" + "x" * 30, cursor=31))
         row, col = render_frame(COLS, ROWS).cursor
         self.assertEqual(row, ROWS)
         self.assertLessEqual(col, COLS)
@@ -772,24 +777,26 @@ class TestCommandField(RenderCase):
         command = ":" + "x" * (W - 1)
         for position in range(len(command) + 1):
             with self.subTest(position=position):
-                reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND, command=command,
-                            command_cursor=position)
+                reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND,
+                    command_field=make_command_field(command, cursor=position))
                 self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, position + 1))
 
     def test_command_cursor_past_the_screen_is_kept_in_the_last_column(self):
-        reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30,
-                    command_cursor=31)
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.COMMAND,
+            command_field=make_command_field(":" + "x" * 30, cursor=31))
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, COLS))
 
     def test_command_mode_still_draws_text(self):
         lines = ["one", "two"]
-        reset_state_in_insert_mode(lines=lines, mode=Mode.COMMAND, command=":q")
+        reset_state_in_insert_mode(lines=lines, mode=Mode.COMMAND,
+            command_field=make_command_field(":q"))
         frame = render_frame(COLS, ROWS)
         self.assert_view_matches_scroll(frame, lines, W, H, 0)
 
     def test_command_mode_still_scrolls_to_cursor_line(self):
         lines = [f"L{i}" for i in range(20)]
-        state = reset_state_in_insert_mode(lines=lines, cy=15, mode=Mode.COMMAND, command=":")
+        state = reset_state_in_insert_mode(lines=lines, cy=15, mode=Mode.COMMAND,
+            command_field=make_command_field(":"))
         frame = render_frame(COLS, ROWS)
         self.assertEqual(state["scroll"], 15 - (H - 1))
         self.assertEqual(frame.row(H), "L15")
@@ -808,7 +815,8 @@ class TestModesOnScreen(RenderCase):
         self.assertEqual(all_rows(raw)[ROWS], "-- INSERT --")
 
     def test_insert_mode_shows_insert_not_the_command_text(self):
-        reset_state_in_insert_mode(lines=["hello"], mode=Mode.INSERT, command=":w", command_cursor=2)
+        reset_state_in_insert_mode(lines=["hello"], mode=Mode.INSERT,
+            command_field=make_command_field(":w", cursor=2))
         raw, _ = render_raw(40, ROWS)
         self.assertEqual(all_rows(raw)[ROWS], "-- INSERT --")
 
@@ -822,7 +830,8 @@ class TestModesOnScreen(RenderCase):
         self.assertEqual(render_frame(COLS, ROWS).cursor, (2, 3))
 
     def test_command_mode_cursor_is_on_the_command_cursor(self):
-        reset_state_in_insert_mode(lines=["hello"], cx=4, mode=Mode.COMMAND, command=":wq", command_cursor=1)
+        reset_state_in_insert_mode(lines=["hello"], cx=4, mode=Mode.COMMAND,
+            command_field=make_command_field(":wq", cursor=1))
         self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, 2))
 
 # ---------------------------------------------------------------------------

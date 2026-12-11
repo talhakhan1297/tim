@@ -86,7 +86,7 @@ def render():
     if state["mode"] is Mode.INSERT:
         command_field = "-- INSERT --"
     else:
-        command_field = state["command"]
+        command_field = state["command_field"].text
     terminal_commands.append(
         f"\x1b[{total_rows};1H\x1b[2K" + command_field[:useable_text_cols]
     )
@@ -94,7 +94,7 @@ def render():
     # In COMMAND mode the terminal cursor sits on the Command cursor instead.
     if state["mode"] is Mode.COMMAND:
         tcursor_row = total_rows
-        tcursor_col = min(total_cols, state["command_cursor"] + 1)
+        tcursor_col = min(total_cols, state["command_field"].cursor + 1)
 
     # Moves to cursor to decide place and shows it.
     terminal_commands.append(f"\x1b[{tcursor_row};{tcursor_col}H\x1b[?25h")
