@@ -83,7 +83,9 @@ def read_file():
             if unicodedata.east_asian_width(char) in ("W", "F"):
                 print(f"[ERROR] Wide characters are not supported (line {line_number})")
                 sys.exit(1)
-            if not char.isprintable():
+            # control (Cc), invisible format (Cf) and line/paragraph separator
+            # (Zl, Zp) characters; space separators like U+00A0 are fine
+            if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp"):
                 print(f"[ERROR] Control characters are not supported (line {line_number})")
                 sys.exit(1)
 

@@ -52,6 +52,16 @@ class TestControlCharactersRefused(RefusedFileCase):
     def test_tab_keeps_its_own_message(self):
         self.assert_refused(b"ok\na\tb\n", "[ERROR] Tabs are not supported (line 2)")
 
+    def test_zero_width_format_characters(self):
+        for char in ("﻿", "​"):  # byte-order mark, zero-width space
+            with self.subTest(char=char):
+                self.assert_refused(f"ok\na{char}b\n".encode(),
+                                    "[ERROR] Control characters are not supported (line 2)")
+
+    def test_line_separator(self):
+        self.assert_refused("ok\na b\n".encode(),
+                            "[ERROR] Control characters are not supported (line 2)")
+
 
 class TestWideCharactersAndTabsRefused(RefusedFileCase):
     """Files with wide characters or tabs are refused before the editor opens."""
@@ -73,6 +83,12 @@ class TestWideCharactersAndTabsRefused(RefusedFileCase):
 
     def test_narrow_non_ascii_still_opens(self):
         output = self.run_tim([CTRL_C], content="café naïve\n")
+
+        self.assertIn(ALT_SCREEN.decode(), output, "editor never opened")
+
+    def test_non_breaking_space_still_opens(self):
+        # a space separator, one column wide: not a control character
+        output = self.run_tim([CTRL_C], content="a b\n")
 
         self.assertIn(ALT_SCREEN.decode(), output, "editor never opened")
 
