@@ -1,3 +1,4 @@
+import os
 import select
 import signal
 import sys
@@ -8,7 +9,7 @@ import opened_file
 from render import render
 from state import state
 from text import Text
-from input_handler import input_handler
+from input_handler import handle_keys
 
 fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
@@ -71,7 +72,8 @@ def loop():
         if not ready:
             continue  # timed out, no key, loop again
 
-        input_handler(fd)
+        # one read per ready event; a paste can bring several keys at once
+        handle_keys(os.read(fd, 1024))
 
 
 def clean_and_exit():

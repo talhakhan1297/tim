@@ -3,7 +3,7 @@ import string
 import sys
 import unittest
 
-from helpers import (ALT_SCREEN, FRAME_START, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
+from helpers import (ALT_SCREEN, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
                      UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, run_in_pty)
 
 UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
@@ -159,81 +159,13 @@ class TestModesAndActions(TimCase):
 
 
 class TestCommandField(TimCase):
-    """In COMMAND mode, typing edits the Command field at the Command cursor."""
+    """Typed keys reach the Command field; its rules are tested in test_keys.py."""
 
     def test_typed_characters_appear_in_the_command_field(self):
         output = self.run_tim([b":", b"w", b"x", CTRL_C])
 
         self.assertEqual(last_command_field(output), ":wx")
         self.assertEqual(last_cursor(output), (ROWS, 4))
-
-    def test_backspace_deletes_the_character_before_the_command_cursor(self):
-        output = self.run_tim([b":wx", BACKSPACE, CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":w")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_backspace_at_the_start_of_the_command_field_does_nothing(self):
-        output = self.run_tim([BACKSPACE, b":w", CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":w")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-
-    def test_left_and_right_move_the_command_cursor_to_fix_a_typo(self):
-        output = self.run_tim([b":wxq", LEFT, BACKSPACE, LEFT, RIGHT, CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":wq")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_typing_inserts_at_the_command_cursor(self):
-        output = self.run_tim([b":q", LEFT, b"w", CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":wq")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_left_stops_at_the_start_of_the_command_field(self):
-        output = self.run_tim([b"ab", LEFT, LEFT, LEFT, LEFT, b"x", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "xab")
-        self.assertEqual(last_cursor(output), (ROWS, 2))
-
-    def test_right_stops_at_the_end_of_the_command_field(self):
-        output = self.run_tim([b"ab", LEFT, RIGHT, RIGHT, RIGHT, b"y", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "aby")
-        self.assertEqual(last_cursor(output), (ROWS, 4))
-
-    def test_up_and_down_do_nothing_in_the_command_field(self):
-        output = self.run_tim([b":wq", LEFT, UP, DOWN, CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":wq")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_up_and_down_do_not_redraw_the_screen(self):
-        output = self.run_tim([UP, DOWN, UP, CTRL_C])
-
-        self.assertEqual(output.count(FRAME_START), 1, "only the first frame should be drawn")
-
-
-    def test_i_clears_a_half_typed_command(self):
-        output = self.run_tim([b":w", b"i", ESC, b"x", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "x")
-        self.assertEqual(last_cursor(output), (ROWS, 2))
-
-
-    def test_narrow_non_ascii_characters_can_be_typed(self):
-        output = self.run_tim(["é".encode(), b"x", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "éx")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_wide_characters_and_tab_are_ignored(self):
-        output = self.run_tim([b":", "日".encode(), "😀".encode(), b"\t", b"w", CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":w")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
 
 
 class TestCommands(TimCase):

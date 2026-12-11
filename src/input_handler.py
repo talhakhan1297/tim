@@ -1,5 +1,4 @@
 import codecs
-import os
 import sys
 import unicodedata
 
@@ -29,41 +28,42 @@ KEPT_CONTROL_CHARS = (ENTER, BACKSPACE, TAB, CTRL_C)
 ARROW_KEYS = {"A": ArrowKey.UP, "B": ArrowKey.DOWN, "C": ArrowKey.RIGHT, "D": ArrowKey.LEFT}
 
 
-def input_handler(file_descriptor: int):
-    # one read per ready event; a paste can bring several keys at once
-    data = os.read(file_descriptor, 1024)
-
+def handle_keys(data: bytes):
+    # the bytes of one read; a paste can bring several keys at once
     for key in decode_keys(utf8_decoder.decode(data)):
         if key == CTRL_C:  # quit without saving
             sys.exit(0)
 
         if state["mode"] is Mode.COMMAND:
-            handle_command_mode_key(key)
+            changed = handle_command_mode_key(key)
         else:
-            handle_insert_mode_key(key)
+            changed = handle_insert_mode_key(key)
+
+        if changed:
+            state["needs_redraw"] = True
 
 
-def handle_command_mode_key(key):
+def handle_command_mode_key(key) -> bool:
+    """Handle one key in COMMAND mode; True if the screen must be redrawn."""
     if key == "i":  # Action: switch to INSERT mode
         clear_command_field()
         state["mode"] = Mode.INSERT
-        state["needs_redraw"] = True
     elif isinstance(key, ArrowKey):
         # the Command field is a single Row: Up and Down do nothing
-        if key in (ArrowKey.LEFT, ArrowKey.RIGHT):
-            move_command_cursor(key)
-            state["needs_redraw"] = True
+        if key not in (ArrowKey.LEFT, ArrowKey.RIGHT):
+            return False
+        move_command_cursor(key)
     elif key == ENTER:  # run the Command, then clear the Command field
         command = state["command"]
         clear_command_field()
-        state["needs_redraw"] = True
         run_command(command)
     elif key == BACKSPACE:
         delete_from_command_field()
-        state["needs_redraw"] = True
     elif is_typeable(key):
         insert_into_command_field(key)
-        state["needs_redraw"] = True
+    else:
+        return False
+    return True
 
 
 def is_typeable(char):
@@ -108,25 +108,23 @@ def delete_from_command_field():
     state["command_cursor"] = position - 1
 
 
-def handle_insert_mode_key(key):
+def handle_insert_mode_key(key) -> bool:
+    """Handle one key in INSERT mode; True if the screen must be redrawn."""
     if key == ESC:  # Action: switch to COMMAND mode
         state["mode"] = Mode.COMMAND
-        state["needs_redraw"] = True
     elif isinstance(key, ArrowKey):
         move_cursor(state["text"], key)
-        state["needs_redraw"] = True
     elif key == TAB:  # 4 spaces, no tab characters in the file
         state["text"].insert("    ")
-        state["needs_redraw"] = True
     elif key == ENTER:
         state["text"].split_line()
-        state["needs_redraw"] = True
     elif key == BACKSPACE:
         state["text"].delete_before_cursor()
-        state["needs_redraw"] = True
     elif is_typeable(key):
         state["text"].insert(key)
-        state["needs_redraw"] = True
+    else:
+        return False
+    return True
 
 
 def move_cursor(text, pressed_key: ArrowKey):
