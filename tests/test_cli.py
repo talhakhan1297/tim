@@ -48,10 +48,16 @@ class TestIssue9BadArguments(TimCase):
         self.assert_rejected([sys.executable, MAIN_PATH, SRC_DIR], "[ERROR] Not a file")
 
     def test_refused_file_content(self):
-        # which characters are refused is tested in test_opened_file.py
+        # which characters are refused is tested in test_characters.py
         path = self.make_file("refused.txt", b"ok\na\tb\n")
         self.assert_rejected([sys.executable, MAIN_PATH, path],
                              "[ERROR] Tabs are not supported (line 2)")
+
+    def test_combining_mark_is_refused(self):
+        # "e" followed by a combining acute accent: the accent takes zero columns
+        path = self.make_file("accent.txt", "ok\ncafé\n".encode())
+        self.assert_rejected([sys.executable, MAIN_PATH, path],
+                             "[ERROR] Zero-width characters are not supported (line 2)")
 
 
 class TestKeyReading(TimCase):
@@ -261,6 +267,12 @@ class TestInsertTyping(InsertEditingCase):
         saved = self.edit(RIGHT + "éß".encode() + b"x", content=b"ab")
 
         self.assertEqual(saved, "aéßxb".encode())
+
+    def test_non_breaking_space_can_be_typed(self):
+        # Option+Space on macOS; one column wide, like a file may hold
+        saved = self.edit(RIGHT + " ".encode() + b"x", content=b"ab")
+
+        self.assertEqual(saved, "a xb".encode())
 
     def test_wide_characters_are_ignored(self):
         saved = self.edit(b"a" + "日".encode() + b"b" + "😀".encode() + "Ａ".encode() + b"c",

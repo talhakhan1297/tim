@@ -60,6 +60,23 @@ class TestCommandField(unittest.TestCase):
     def test_wide_characters_and_tab_are_ignored(self):
         self.assert_command_field(press(b":", "日".encode(), "😀".encode(), b"\t", b"w"), ":w", 2)
 
+    def test_non_breaking_space_can_be_typed(self):
+        self.assert_command_field(press(b":", " ".encode(), b"w"), ": w", 3)
+
+    def test_zero_width_and_unknown_width_characters_are_ignored(self):
+        # combining accent, zero-width space, private-use, unassigned
+        chars = ["́", "​", "", "͸"]
+        self.assert_command_field(press(b":", *(char.encode() for char in chars), b"w"), ":w", 2)
+
+
+class TestInsertModeTyping(unittest.TestCase):
+    """In INSERT mode, only Supported characters go into the Line."""
+
+    def test_unsupported_characters_are_ignored_and_supported_ones_inserted(self):
+        state = press(b"i", "á​͸ b".encode())
+
+        self.assertEqual(state["text"].lines, ["a b"])
+
 
 class TestRedraw(unittest.TestCase):
     """A key asks for a redraw only when it changes what is on screen."""
@@ -69,6 +86,9 @@ class TestRedraw(unittest.TestCase):
 
     def test_unsupported_keys_do_not_redraw(self):
         self.assertFalse(press(b"\x1b[3~", b"\x01")["needs_redraw"])
+
+    def test_characters_that_are_not_supported_do_not_redraw(self):
+        self.assertFalse(press("́​͸".encode())["needs_redraw"])
 
     def test_typing_in_command_mode_redraws(self):
         self.assertTrue(press(b":")["needs_redraw"])

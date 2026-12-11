@@ -45,6 +45,12 @@ class TestKeyDecoder(unittest.TestCase):
     def test_unsupported_keys_between_characters_are_dropped(self):
         self.assertEqual(decode(b"a\x1b[3~b\x1b[Hc\x1b[Fd\x1b[15~ef\x1bOHg\x01h"), list("abcdefgh"))
 
+    def test_every_character_that_is_not_a_control_character_comes_out(self):
+        # whether it may go into a Line or the Command field is decided later,
+        # by the Supported character rule
+        chars = [" ", "́", "​", " ", "", "͸", "日"]
+        self.assertEqual(decode("".join(chars).encode()), chars)
+
     def test_utf8_character_split_across_two_reads_comes_out_whole(self):
         first, second = "é".encode()[:1], "é".encode()[1:]
         decoder = KeyDecoder()

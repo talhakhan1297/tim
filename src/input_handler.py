@@ -1,7 +1,7 @@
 import sys
-import unicodedata
 
 from data import opened_file
+from domain.characters import supported
 from domain.keys import BACKSPACE, CTRL_C, ENTER, ESC, TAB, ArrowKey, KeyDecoder
 from state import Mode, state
 from domain.text import Text
@@ -44,18 +44,11 @@ def handle_command_mode_key(key) -> bool:
         run_command(command)
     elif key == BACKSPACE:
         command_field.delete_before_cursor()
-    elif is_typeable(key):
+    elif supported(key):
         command_field.insert(key)
     else:
         return False
     return True
-
-
-def is_typeable(char):
-    # printable and one column wide; wide characters (CJK, emoji) are refused.
-    # Close to, but not the same as, the rule for opening a file: see
-    # opened_file._refusal_for
-    return char.isprintable() and unicodedata.east_asian_width(char) not in ("W", "F")
 
 
 def run_command(command):
@@ -78,7 +71,7 @@ def handle_insert_mode_key(key) -> bool:
         state["text"].split_line()
     elif key == BACKSPACE:
         state["text"].delete_before_cursor()
-    elif is_typeable(key):
+    elif supported(key):
         state["text"].insert(key)
     else:
         return False

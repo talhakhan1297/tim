@@ -8,6 +8,7 @@ import tty
 from data import opened_file
 from presentation.render import render
 from state import state
+from domain.characters import first_refusal
 from domain.text import Text
 from input_handler import handle_keys
 
@@ -54,6 +55,12 @@ def read_file():
     try:
         lines = opened_file.load(state["file_path"])
     except opened_file.RefusedFile as refusal:
+        print(f"[ERROR] {refusal}")
+        sys.exit(1)
+
+    # a Line may hold only Supported characters, the same rule as for typing
+    refusal = first_refusal(lines)
+    if refusal:
         print(f"[ERROR] {refusal}")
         sys.exit(1)
 

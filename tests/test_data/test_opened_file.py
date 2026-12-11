@@ -52,6 +52,10 @@ class TestLoadLines(FileCase):
     def test_empty_lines_are_kept(self):
         self.assertEqual(self.load(b"\n\nx\n"), ["", "", "x"])
 
+    def test_characters_are_not_checked(self):
+        # which characters a Line may hold is a domain rule: see test_characters.py
+        self.assertEqual(self.load("a\tb\n日\n".encode()), ["a\tb", "日"])
+
 
 class TestLoadRefusesPaths(FileCase):
     def test_file_does_not_exist(self):
@@ -63,58 +67,6 @@ class TestLoadRefusesPaths(FileCase):
         with self.assertRaises(RefusedFile) as refused:
             opened_file.load(self.tmp)
         self.assertEqual(str(refused.exception), "Not a file")
-
-
-class TestControlCharactersRefused(FileCase):
-    """Files with control characters other than the line endings are refused."""
-
-    def test_form_feed(self):
-        self.assert_refused(b"ok\na\x0cb\n", "Control characters are not supported (line 2)")
-
-    def test_next_line_character(self):
-        self.assert_refused("ok\nfine\nx\x85y\n",
-                            "Control characters are not supported (line 3)")
-
-    def test_lone_carriage_return_in_the_middle_of_a_line(self):
-        self.assert_refused(b"ok\nab\rcd\n", "Control characters are not supported (line 2)")
-
-    def test_tab_keeps_its_own_message(self):
-        self.assert_refused(b"ok\na\tb\n", "Tabs are not supported (line 2)")
-
-    def test_zero_width_format_characters(self):
-        for char in ("﻿", "​"):  # byte-order mark, zero-width space
-            with self.subTest(char=char):
-                self.assert_refused(f"ok\na{char}b\n",
-                                    "Control characters are not supported (line 2)")
-
-    def test_line_separator(self):
-        self.assert_refused("ok\na b\n", "Control characters are not supported (line 2)")
-
-
-class TestWideCharactersAndTabsRefused(FileCase):
-    """Files with wide characters or tabs are refused before the editor opens."""
-
-    def test_cjk_characters(self):
-        self.assert_refused("hello\n日本語\n", "Wide characters are not supported (line 2)")
-
-    def test_emoji(self):
-        self.assert_refused("ok\nnice 😀\n", "Wide characters are not supported (line 2)")
-
-    def test_fullwidth_letter(self):
-        self.assert_refused("Ａ\n", "Wide characters are not supported (line 1)")
-
-    def test_tab_at_start_of_line(self):
-        self.assert_refused("ok\n\tindented\n", "Tabs are not supported (line 2)")
-
-    def test_tab_in_middle_of_line(self):
-        self.assert_refused("a\tb\n", "Tabs are not supported (line 1)")
-
-    def test_narrow_non_ascii_still_opens(self):
-        self.assertEqual(self.load("café naïve\n"), ["café naïve"])
-
-    def test_non_breaking_space_still_opens(self):
-        # a space separator, one column wide: not a control character
-        self.assertEqual(self.load("a\xa0b\n"), ["a\xa0b"])
 
 
 class TestSave(FileCase):

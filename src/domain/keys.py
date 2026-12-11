@@ -1,4 +1,5 @@
 import codecs
+import unicodedata
 
 from enum import Enum
 
@@ -47,8 +48,10 @@ class KeyDecoder:
 
 
 def _decode_character(char: str) -> Key | None:
-    # control characters other than Enter, Backspace, Tab and Ctrl+C are dropped
-    if char.isprintable() or char in KEPT_CONTROL_CHARS:
+    # control characters (Cc) other than Enter, Backspace, Tab and Ctrl+C are
+    # dropped; every other character is a Key, and the Supported character
+    # rule (domain.characters) decides whether it can be typed
+    if unicodedata.category(char) != "Cc" or char in KEPT_CONTROL_CHARS:
         return char
     return None
 
