@@ -1,6 +1,7 @@
 import codecs
 import os
 import sys
+import unicodedata
 
 from enum import Enum
 from state import Mode, state
@@ -38,8 +39,70 @@ def input_handler(file_descriptor: int):
 
 def handle_command_mode_key(key):
     if key == "i":  # Action: switch to INSERT mode
+        clear_command()
         state["mode"] = Mode.INSERT
         state["needs_redraw"] = True
+    elif isinstance(key, ArrowKey):
+        move_command_cursor(key)
+        state["needs_redraw"] = True
+    elif key == "\r":  # Enter: run the Command, then clear the field
+        command = state["command"]
+        clear_command()
+        state["needs_redraw"] = True
+        run_command(command)
+    elif key == "\x7f":  # Backspace
+        delete_from_command()
+        state["needs_redraw"] = True
+    elif is_typeable(key):
+        insert_into_command(key)
+        state["needs_redraw"] = True
+
+
+def is_typeable(char):
+    # printable and one column wide; wide characters (CJK, emoji) are refused,
+    # the same rule used when opening a file
+    return char.isprintable() and unicodedata.east_asian_width(char) not in ("W", "F")
+
+
+def run_command(command):
+    # any other text does nothing; the caller has already cleared the field
+    if command in (":w", ":wq"):
+        save_file()
+    if command in (":q", ":wq"):
+        sys.exit(0)  # quit; main restores the terminal
+
+
+def save_file():
+    # the Lines joined by newlines, with no newline added at the end
+    with open(state["file_path"], "w") as file:
+        file.write("\n".join(state["lines"]))
+
+
+def clear_command():
+    state["command"] = ""
+    state["command_cursor"] = 0
+
+
+def insert_into_command(char):
+    command, position = state["command"], state["command_cursor"]
+    state["command"] = command[:position] + char + command[position:]
+    state["command_cursor"] = position + 1
+
+
+def move_command_cursor(pressed_key: ArrowKey):
+    # the Command field is a single Row: Up and Down do nothing
+    if pressed_key is ArrowKey.LEFT:
+        state["command_cursor"] = max(0, state["command_cursor"] - 1)
+    elif pressed_key is ArrowKey.RIGHT:
+        state["command_cursor"] = min(len(state["command"]), state["command_cursor"] + 1)
+
+
+def delete_from_command():
+    command, position = state["command"], state["command_cursor"]
+    if position == 0:
+        return
+    state["command"] = command[:position - 1] + command[position:]
+    state["command_cursor"] = position - 1
 
 
 def handle_insert_mode_key(key):

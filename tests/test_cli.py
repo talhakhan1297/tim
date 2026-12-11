@@ -246,5 +246,170 @@ class TestModesAndActions(TempDir):
         self.assertEqual(last_cursor(output), (2, 3))
 
 
+ENTER = b"\r"
+BACKSPACE = b"\x7f"
+
+
+class CommandModeCase(TempDir):
+    def run_tim(self, keys, content=b"hello\nworld\n"):
+        """Run tim on a file holding `content` (bytes); it must quit cleanly."""
+        self.path = os.path.join(self.tmp, "command.txt")
+        with open(self.path, "wb") as file:
+            file.write(content)
+        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, self.path], keys=keys)
+        self.assertFalse(timed_out, "editor did not quit")
+        self.assertNotIn("Traceback", output)
+        self.assertEqual(code, 0)
+        self.assertIn(EXIT_ALT_SCREEN, output, "terminal not restored")
+        return output
+
+    def file_on_disk(self) -> bytes:
+        with open(self.path, "rb") as file:
+            return file.read()
+
+
+class TestCommandField(CommandModeCase):
+    """In COMMAND mode, typing edits the Command field at the Command cursor."""
+
+    def test_typed_characters_appear_in_the_command_field(self):
+        output = self.run_tim([b":", b"w", b"x", CTRL_C])
+
+        self.assertEqual(last_command_field(output), ":wx")
+        self.assertEqual(last_cursor(output), (ROWS, 4))
+
+    def test_backspace_deletes_the_character_before_the_command_cursor(self):
+        output = self.run_tim([b":wx", BACKSPACE, CTRL_C])
+
+        self.assertEqual(last_command_field(output), ":w")
+        self.assertEqual(last_cursor(output), (ROWS, 3))
+
+    def test_backspace_at_the_start_of_the_command_field_does_nothing(self):
+        output = self.run_tim([BACKSPACE, b":w", CTRL_C])
+
+        self.assertEqual(last_command_field(output), ":w")
+        self.assertEqual(last_cursor(output), (ROWS, 3))
+
+
+    def test_left_and_right_move_the_command_cursor_to_fix_a_typo(self):
+        output = self.run_tim([b":wxq", LEFT, BACKSPACE, LEFT, RIGHT, CTRL_C])
+
+        self.assertEqual(last_command_field(output), ":wq")
+        self.assertEqual(last_cursor(output), (ROWS, 3))
+
+    def test_typing_inserts_at_the_command_cursor(self):
+        output = self.run_tim([b":q", LEFT, b"w", CTRL_C])
+
+        self.assertEqual(last_command_field(output), ":wq")
+        self.assertEqual(last_cursor(output), (ROWS, 3))
+
+    def test_left_stops_at_the_start_of_the_command_field(self):
+        output = self.run_tim([b"ab", LEFT, LEFT, LEFT, LEFT, b"x", CTRL_C])
+
+        self.assertEqual(last_command_field(output), "xab")
+        self.assertEqual(last_cursor(output), (ROWS, 2))
+
+    def test_right_stops_at_the_end_of_the_command_field(self):
+        output = self.run_tim([b"ab", LEFT, RIGHT, RIGHT, RIGHT, b"y", CTRL_C])
+
+        self.assertEqual(last_command_field(output), "aby")
+        self.assertEqual(last_cursor(output), (ROWS, 4))
+
+    def test_up_and_down_do_nothing_in_the_command_field(self):
+        output = self.run_tim([b":wq", LEFT, UP, DOWN, CTRL_C])
+
+        self.assertEqual(last_command_field(output), ":wq")
+        self.assertEqual(last_cursor(output), (ROWS, 3))
+
+
+    def test_i_clears_a_half_typed_command(self):
+        output = self.run_tim([b":w", b"i", ESC, b"x", CTRL_C])
+
+        self.assertEqual(last_command_field(output), "x")
+        self.assertEqual(last_cursor(output), (ROWS, 2))
+
+
+    def test_narrow_non_ascii_characters_can_be_typed(self):
+        output = self.run_tim(["é".encode(), b"x", CTRL_C])
+
+        self.assertEqual(last_command_field(output), "éx")
+        self.assertEqual(last_cursor(output), (ROWS, 3))
+
+    def test_wide_characters_and_tab_are_ignored(self):
+        output = self.run_tim([b":", "日".encode(), "😀".encode(), b"\t", b"w", CTRL_C])
+
+        self.assertEqual(last_command_field(output), ":w")
+        self.assertEqual(last_cursor(output), (ROWS, 3))
+
+
+class TestCommands(CommandModeCase):
+    """`Enter` runs the Command in the Command field: `:w`, `:q` or `:wq`."""
+
+    def test_w_saves_the_lines_without_a_final_newline(self):
+        self.run_tim([b":w", ENTER, CTRL_C], content=b"hello\nworld\n")
+
+        self.assertEqual(self.file_on_disk(), b"hello\nworld")
+
+    def test_w_stays_in_command_mode_with_an_empty_command_field(self):
+        output = self.run_tim([b":w", ENTER, b"x", CTRL_C])
+
+        self.assertEqual(last_command_field(output), "x")
+        self.assertEqual(last_cursor(output), (ROWS, 2))
+
+
+    def test_q_quits_without_saving(self):
+        self.run_tim([b":q", ENTER], content=b"hello\nworld\n")
+
+        self.assertEqual(self.file_on_disk(), b"hello\nworld\n")
+
+    def test_wq_in_a_single_write_saves_and_quits(self):
+        self.run_tim([b":wq\r"], content=b"hello\nworld\n")
+
+        self.assertEqual(self.file_on_disk(), b"hello\nworld")
+
+
+    def test_other_text_just_clears_the_command_field(self):
+        for text in (b"abc", b":ww", b"w", b":W", b": w", b":qw"):
+            with self.subTest(text):
+                output = self.run_tim([text, ENTER, b"x", CTRL_C], content=b"hello\nworld\n")
+
+                self.assertEqual(last_command_field(output), "x")
+                self.assertEqual(last_cursor(output), (ROWS, 2))
+                self.assertEqual(self.file_on_disk(), b"hello\nworld\n", "file was saved")
+
+    def test_enter_with_an_empty_command_field_does_nothing(self):
+        output = self.run_tim([ENTER, b"x", CTRL_C], content=b"hello\nworld\n")
+
+        self.assertEqual(last_command_field(output), "x")
+        self.assertEqual(last_cursor(output), (ROWS, 2))
+        self.assertEqual(self.file_on_disk(), b"hello\nworld\n")
+
+    def test_i_cleared_command_is_not_run_by_enter(self):
+        self.run_tim([b":w", b"i", ESC, ENTER, CTRL_C], content=b"hello\nworld\n")
+
+        self.assertEqual(self.file_on_disk(), b"hello\nworld\n")
+
+    def test_typing_in_command_mode_never_changes_the_lines(self):
+        typed = [b"abc", b"\t", LEFT, BACKSPACE, b"xyz", ENTER, b"q", BACKSPACE, BACKSPACE]
+        self.run_tim(typed + [b":wq", ENTER], content=b"hello\nworld\n")
+
+        self.assertEqual(self.file_on_disk(), b"hello\nworld")
+
+    def test_saving_converts_crlf_line_endings_to_newlines(self):
+        self.run_tim([b":wq", ENTER], content=b"hello\r\nworld\r\n")
+
+        self.assertEqual(self.file_on_disk(), b"hello\nworld")
+
+    def test_saving_an_empty_file_writes_an_empty_file(self):
+        self.run_tim([b":wq", ENTER], content=b"")
+
+        self.assertEqual(self.file_on_disk(), b"")
+
+    def test_saving_keeps_non_ascii_characters(self):
+        self.run_tim([b":wq", ENTER], content="café\nnaïve\n".encode())
+
+        self.assertEqual(self.file_on_disk(), "café\nnaïve".encode())
+
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -706,6 +706,19 @@ class TestCommandBar(RenderCase):
         self.assertEqual(row, ROWS)
         self.assertLessEqual(col, COLS)
 
+    def test_command_cursor_column_is_command_cursor_plus_one(self):
+        command = ":" + "x" * (W - 1)
+        for position in range(len(command) + 1):
+            with self.subTest(position=position):
+                reset_state(lines=["hello"], mode=Mode.COMMAND, command=command,
+                            command_cursor=position)
+                self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, position + 1))
+
+    def test_command_cursor_past_the_screen_is_kept_in_the_last_column(self):
+        reset_state(lines=["hello"], mode=Mode.COMMAND, command=":" + "x" * 30,
+                    command_cursor=31)
+        self.assertEqual(render_frame(COLS, ROWS).cursor, (ROWS, COLS))
+
     def test_command_mode_still_draws_text(self):
         lines = ["one", "two"]
         reset_state(lines=lines, mode=Mode.COMMAND, command=":q")
