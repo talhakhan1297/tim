@@ -49,18 +49,18 @@ def compute_view(editor: Editor, cols: int, rows: int, scroll: int) -> tuple[Vie
     return view, scroll
 
 
-def wrap_lines(lines: list[str], cy: int, width: int) -> tuple[list[str], int, int]:
+def wrap_lines(lines: list[str], cursor_line: int, width: int) -> tuple[list[str], int, int]:
     """
     Every Row of the whole file, each Line wrapped to `width`, and the first
-    and last of those Rows that hold Line `cy` (the Cursor's Line).
+    and last of those Rows that hold Line `cursor_line` (the Cursor's Line).
     """
     file_rows = []
     line_start = line_end = 0
     for index, line in enumerate(lines):
-        if index == cy:
+        if index == cursor_line:
             line_start = len(file_rows)
         file_rows.extend(wrap(line, width))
-        if index == cy:
+        if index == cursor_line:
             line_end = len(file_rows) - 1
     return file_rows, line_start, line_end
 
