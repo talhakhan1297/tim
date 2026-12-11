@@ -48,7 +48,7 @@ def make_command_field(text, cursor=None):
     return field
 
 
-VISIBLE_ROW_RE =re.compile(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)")
+ROW_RE = re.compile(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)")
 CURSOR_RE = re.compile(r"\x1b\[(-?\d+);(-?\d+)H\x1b\[\?25h$")
 
 
@@ -56,7 +56,7 @@ class Frame:
     def __init__(self, raw: str, usable_text_rows: int):
         self.raw = raw
         self.rows = {}
-        for row, text in VISIBLE_ROW_RE.findall(raw):
+        for row, text in ROW_RE.findall(raw):
             row = int(row)
             if row <= usable_text_rows:
                 self.rows[row] = text

@@ -6,7 +6,7 @@ import unittest
 import helpers
 from domain.editor import Editor, Mode
 from domain.text import Text
-from helpers import VISIBLE_ROW_RE, make_command_field, render_frame
+from helpers import ROW_RE, make_command_field, render_frame
 from presentation.screen import Screen
 
 
@@ -104,7 +104,7 @@ W, H = COLS - 1, ROWS - 2  # wrap width and number of text rows for COLS x ROWS
 
 def all_rows(raw: str) -> dict:
     """Every row a frame clears and writes to, including the separator Row and the Command field."""
-    return {int(row): text for row, text in VISIBLE_ROW_RE.findall(raw)}
+    return {int(row): text for row, text in ROW_RE.findall(raw)}
 
 
 def visual_rows(lines, width):
