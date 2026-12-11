@@ -34,10 +34,16 @@ class Terminal:
 
     def __exit__(self, *_exception) -> None:
         # runs however the with block ends (quit, Ctrl+C, an exception), so the
-        # shell is never left in raw mode; the exception itself carries on
-        signal.signal(signal.SIGWINCH, self._saved_resize_handler)
-        termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved_attributes)
-        self.write(EXIT_ALT_SCREEN + SHOW_CURSOR)
+        # shell is never left in raw mode; the exception itself carries on.
+        # Each step runs even if an earlier one fails, so as much of the
+        # terminal as possible comes back; a failure is raised after them all.
+        try:
+            signal.signal(signal.SIGWINCH, self._saved_resize_handler)
+        finally:
+            try:
+                termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved_attributes)
+            finally:
+                self.write(EXIT_ALT_SCREEN + SHOW_CURSOR)
 
     def _on_resize(self, _signal, _frame):
         self.resized = True
