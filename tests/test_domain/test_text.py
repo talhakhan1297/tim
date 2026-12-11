@@ -1,7 +1,7 @@
 import unittest
 
 import helpers  # noqa: F401  (puts src/ on the path)
-from text import Text
+from domain.text import Text
 
 
 def edit(content: str, *steps: str) -> str:

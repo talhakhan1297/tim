@@ -96,7 +96,7 @@ W, H = COLS - 1, ROWS - 2  # wrap width and number of text rows for COLS x ROWS
 
 def render_raw(cols: int, rows: int):
     """Call render() and return (raw output, mock stdout) without parsing."""
-    import render
+    from presentation import render
 
     out = mock.MagicMock()
     with mock.patch.object(render.os, "get_terminal_size",

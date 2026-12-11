@@ -4,9 +4,9 @@ import unicodedata
 
 from enum import Enum
 
-import opened_file
+from data import opened_file
 from state import Mode, state
-from text import Text
+from domain.text import Text
 
 
 class ArrowKey(Enum):

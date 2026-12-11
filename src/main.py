@@ -5,10 +5,10 @@ import sys
 import termios
 import tty
 
-import opened_file
-from render import render
+from data import opened_file
+from presentation.render import render
 from state import state
-from text import Text
+from domain.text import Text
 from input_handler import handle_keys
 
 fd = sys.stdin.fileno()
