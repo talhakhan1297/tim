@@ -148,6 +148,27 @@ class TestWriting(TerminalCase):
 
             self.assert_written("\x1b[Hhello")
 
+    def test_writing_flushes_so_the_frame_shows_at_once(self):
+        out = RecordingOut()
+        with Terminal(fd=self.slave, out=out) as terminal:
+            out.calls.clear()
+            terminal.write("\x1b[Hhello")
+
+            self.assertEqual(out.calls, [("write", "\x1b[Hhello"), ("flush",)])
+
+
+class RecordingOut:
+    """An output stream that records each write and flush made on it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def write(self, text):
+        self.calls.append(("write", text))
+
+    def flush(self):
+        self.calls.append(("flush",))
+
 
 class TestReadingKeyPresses(TerminalCase):
 
