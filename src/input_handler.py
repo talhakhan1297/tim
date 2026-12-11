@@ -28,22 +28,24 @@ def handle_keys(data: bytes):
 
 def handle_command_mode_key(key) -> bool:
     """Handle one key in COMMAND mode; True if the screen must be redrawn."""
+    command_field = state["command_field"]
     if key == "i":  # Action: switch to INSERT mode
-        clear_command_field()
+        command_field.clear()
         state["mode"] = Mode.INSERT
-    elif isinstance(key, ArrowKey):
-        # the Command field is a single Row: Up and Down do nothing
-        if key not in (ArrowKey.LEFT, ArrowKey.RIGHT):
-            return False
-        move_command_cursor(key)
+    elif key is ArrowKey.LEFT:
+        command_field.move_left()
+    elif key is ArrowKey.RIGHT:
+        command_field.move_right()
+    elif isinstance(key, ArrowKey):  # the Command field is a single Row: Up and Down do nothing
+        return False
     elif key == ENTER:  # run the Command, then clear the Command field
-        command = state["command"]
-        clear_command_field()
+        command = command_field.text
+        command_field.clear()
         run_command(command)
     elif key == BACKSPACE:
-        delete_from_command_field()
+        command_field.delete_before_cursor()
     elif is_typeable(key):
-        insert_into_command_field(key)
+        command_field.insert(key)
     else:
         return False
     return True
@@ -62,33 +64,6 @@ def run_command(command):
         opened_file.save(state["file_path"], state["text"].lines)
     if command in (":q", ":wq"):
         sys.exit(0)  # quit; main restores the terminal
-
-
-def clear_command_field():
-    state["command"] = ""
-    state["command_cursor"] = 0
-
-
-def insert_into_command_field(char):
-    command, position = state["command"], state["command_cursor"]
-    state["command"] = command[:position] + char + command[position:]
-    state["command_cursor"] = position + 1
-
-
-def move_command_cursor(pressed_key: ArrowKey):
-    # the Command field is a single Row: Up and Down do nothing
-    if pressed_key is ArrowKey.LEFT:
-        state["command_cursor"] = max(0, state["command_cursor"] - 1)
-    elif pressed_key is ArrowKey.RIGHT:
-        state["command_cursor"] = min(len(state["command"]), state["command_cursor"] + 1)
-
-
-def delete_from_command_field():
-    command, position = state["command"], state["command_cursor"]
-    if position == 0:
-        return
-    state["command"] = command[:position - 1] + command[position:]
-    state["command_cursor"] = position - 1
 
 
 def handle_insert_mode_key(key) -> bool:

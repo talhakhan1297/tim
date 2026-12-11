@@ -22,6 +22,7 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 import state as state_module  # noqa: E402
+from domain.command_field import CommandField  # noqa: E402
 from domain.text import Text  # noqa: E402
 
 _INITIAL_STATE = copy.deepcopy(state_module.state)
@@ -37,7 +38,16 @@ def reset_state(lines=None, cy=0, cx=0, **overrides):
     return state_module.state
 
 
-VISIBLE_ROW_RE = re.compile(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)")
+def make_command_field(text, cursor=None):
+    """A CommandField holding `text`, with the Command cursor at `cursor` (default: the end)."""
+    field = CommandField()
+    field.insert(text)
+    for _ in range(len(text) - (len(text) if cursor is None else cursor)):
+        field.move_left()
+    return field
+
+
+VISIBLE_ROW_RE =re.compile(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)")
 CURSOR_RE = re.compile(r"\x1b\[(-?\d+);(-?\d+)H\x1b\[\?25h$")
 
 
