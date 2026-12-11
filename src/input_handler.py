@@ -1,37 +1,19 @@
-import codecs
 import sys
 import unicodedata
 
-from enum import Enum
-
 from data import opened_file
+from domain.keys import BACKSPACE, CTRL_C, ENTER, ESC, TAB, ArrowKey, KeyDecoder
 from state import Mode, state
 from domain.text import Text
 
 
-class ArrowKey(Enum):
-    UP = 0
-    DOWN = 1
-    RIGHT = 2
-    LEFT = 3
-
-
-# keeps an incomplete UTF-8 sequence at the end of one read for the next read
-utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
-
-# keys as they arrive in raw mode
-ESC = "\x1b"
-ENTER = "\r"
-BACKSPACE = "\x7f"
-TAB = "\t"
-CTRL_C = "\x03"
-KEPT_CONTROL_CHARS = (ENTER, BACKSPACE, TAB, CTRL_C)
-ARROW_KEYS = {"A": ArrowKey.UP, "B": ArrowKey.DOWN, "C": ArrowKey.RIGHT, "D": ArrowKey.LEFT}
+# keeps an incomplete UTF-8 character at the end of one read for the next read
+key_decoder = KeyDecoder()
 
 
 def handle_keys(data: bytes):
     # the bytes of one read; a paste can bring several keys at once
-    for key in decode_keys(utf8_decoder.decode(data)):
+    for key in key_decoder.feed(data):
         if key == CTRL_C:  # quit without saving
             sys.exit(0)
 
@@ -138,48 +120,3 @@ def move_cursor(text: Text, pressed_key: ArrowKey):
             text.move_down()
         case ArrowKey.UP:
             text.move_up()
-
-
-def decode_keys(text: str) -> list:
-    """
-    Split the text of one read into keys, in order. A key is an ArrowKey or a
-    one-character string. "\x1b" is a bare Esc when it is the last character
-    of the text or is followed by anything other than "[" (CSI) or "O" (SS3);
-    the character after it is then decoded as a key of its own. Other escape
-    sequences (Delete, Home, End, ...) and control characters other than
-    Enter, Backspace, Tab and Ctrl+C are dropped.
-    """
-    keys = []
-    i = 0
-    while i < len(text):
-        char = text[i]
-
-        if char != ESC:
-            if char.isprintable() or char in KEPT_CONTROL_CHARS:
-                keys.append(char)
-            i += 1
-            continue
-
-        if i + 1 == len(text):  # nothing after ESC in this read: bare Esc
-            keys.append(ESC)
-            i += 1
-            continue
-
-        if text[i + 1] == "[":  # CSI: ESC [ <parameters> <final byte>
-            j = i + 2
-            while j < len(text) and not "\x40" <= text[j] <= "\x7e":
-                j += 1
-            if j == i + 2 and j < len(text) and text[j] in ARROW_KEYS:
-                keys.append(ARROW_KEYS[text[j]])
-            i = j + 1
-            continue
-
-        if text[i + 1] == "O":  # SS3: ESC O <one character>
-            i += 3
-            continue
-
-        # ESC + anything else: a bare Esc, then that key decoded normally
-        keys.append(ESC)
-        i += 1
-
-    return keys

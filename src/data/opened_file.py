@@ -43,9 +43,9 @@ def _refusal_for(char: str):
     (CJK, emoji, ...) take more than 1 column on screen, and control characters
     take none.
 
-    Typing uses a different rule (input_handler.is_typeable and decode_keys
-    use str.isprintable), so a few one-column characters, such as the
-    non-breaking space, open fine but can't be typed.
+    Typing uses a different rule (input_handler.is_typeable and
+    domain.keys.KeyDecoder use str.isprintable), so a few one-column
+    characters, such as the non-breaking space, open fine but can't be typed.
     """
     if char == "\t":
         return "Tabs are not supported"
