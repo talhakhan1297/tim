@@ -18,62 +18,44 @@ def render():
 
     visible_lines = []
 
-    tcursor_row = 1
-    tcursor_col = 1
-
-    scroll = state["scroll"]
-
-    def set_scroll(value: int):
-        global scroll
-        scroll = value
-        state["scroll"] = value
-
     if total_cols < 2 or total_rows < 3:
         sys.stdout.write("\x1b[2J\x1b[H")
         sys.stdout.flush()
         return
 
-    tcursor_row_buffer = 1
+    # 0-based rows. start and end of cy's wrapped version in visible_lines.
+    wrapped_line_start = 0
+    wrapped_line_end = 0
     for index, line in enumerate(state["lines"]):
-        wrapped_lines = wrap(line, useable_text_cols)
-        visible_lines.extend(wrapped_lines)
+        if index == state["cy"]:
+            wrapped_line_start = len(visible_lines)
+
+        visible_lines.extend(wrap(line, useable_text_cols))
 
         if index == state["cy"]:
-            tcursor_row = min(usable_text_rows, tcursor_row_buffer)
-            wrapped_lines_length = len(wrapped_lines) - 1
-            next_scroll = tcursor_row_buffer - tcursor_row + wrapped_lines_length
+            wrapped_line_end = len(visible_lines) - 1
 
-            if scroll > next_scroll:
-                tcursor_row = max(0, tcursor_row_buffer - scroll)
-                if tcursor_row == 0:
-                    set_scroll(scroll - 1)
-            else:
-                set_scroll(
-                    tcursor_row_buffer - tcursor_row + wrapped_lines_length
-                )
-                tcursor_row -= wrapped_lines_length
+    # row in the whole wrapped file that holds the cursor's character
+    cursor_visual = wrapped_line_start + state["cx"] // useable_text_cols
 
-            count = 0
-            for i, wline in enumerate(wrapped_lines):
-                count += len(wline)
-                if count == (state["cx"] + 1):
-                    tcursor_col = min(total_cols, len(wline))
-                    new_row = tcursor_row + i
-                    tcursor_row = min(usable_text_rows, new_row)
-                    break
-                elif count > (state["cx"] + 1):
-                    diff = count - (state["cx"] + 1)
-                    tcursor_col = min(total_cols, len(wline) - diff)
-                    new_row = tcursor_row + i
-                    tcursor_row = min(usable_text_rows, new_row)
-                    break
+    scroll = state["scroll"]
+    # never scroll past the end of the file (stale scroll after a resize)
+    scroll = min(scroll, max(0, len(visible_lines) - usable_text_rows))
+    # line starts above the screen: show it from its first row
+    if wrapped_line_start < scroll:
+        scroll = wrapped_line_start
+    # line ends below the screen: scroll just enough to show its last row
+    if wrapped_line_end >= scroll + usable_text_rows:
+        scroll = wrapped_line_end - usable_text_rows + 1
+    # line taller than the screen: keep at least the cursor's row visible
+    scroll = min(scroll, cursor_visual)
+    scroll = max(scroll, cursor_visual - usable_text_rows + 1)
+    state["scroll"] = scroll
 
-        tcursor_row_buffer += len(wrapped_lines)
+    tcursor_row = cursor_visual - scroll + 1
+    tcursor_col = state["cx"] % useable_text_cols + 1
 
-    if len(visible_lines) >= usable_text_rows:
-        visible_line_start = scroll
-        visible_line_end = usable_text_rows + scroll
-        visible_lines = visible_lines[visible_line_start:visible_line_end]
+    visible_lines = visible_lines[scroll:scroll + usable_text_rows]
 
     for i in range(usable_text_rows):
         # set cursor to each index+1 and clears that whole row
