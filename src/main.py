@@ -1,34 +1,22 @@
-import os
-import select
-import signal
 import sys
-import termios
-import tty
 
 from data import opened_file
+from data.terminal import Terminal
 from presentation.render import render
 from domain.characters import first_refusal
 from domain.editor import Editor
 from domain.keys import Key, KeyDecoder
 from domain.text import Text
 
-fd = sys.stdin.fileno()
-old = termios.tcgetattr(fd)
-
-# set when the terminal is resized; the loop redraws and clears it
-resized = False
-
 
 def main():
     path = handle_args()
     editor = Editor(read_file(path), save=save_to(path))
 
-    try:
-        setup_editor(editor)
-        loop(editor)
-
-    finally:
-        clean_and_exit()
+    # leaving the with block, however it happens, restores the terminal
+    with Terminal() as terminal:
+        render(editor)
+        loop(editor, terminal)
 
 
 def handle_args() -> str:
@@ -49,21 +37,6 @@ def save_to(path: str):
     return save
 
 
-def setup_editor(editor: Editor):
-    tty.setraw(fd)
-    sys.stdout.write("\x1b[?1049h")   # enter alternate screen
-    sys.stdout.write("\x1b[2J")       # clear screen
-    sys.stdout.flush()
-    render(editor)
-
-    signal.signal(signal.SIGWINCH, on_resize)
-
-
-def on_resize(_signal, _frame):
-    global resized
-    resized = True
-
-
 def read_file(path: str) -> Text:
     try:
         lines = opened_file.load(path)
@@ -80,26 +53,25 @@ def read_file(path: str) -> Text:
     return Text(lines)
 
 
-def loop(editor: Editor):
-    global resized
+def loop(editor: Editor, terminal: Terminal):
     # keeps an incomplete UTF-8 character at the end of one read for the next read
     key_decoder = KeyDecoder()
     needs_redraw = False
 
-    # stops once the Editor asks to quit; main's finally restores the terminal
+    # stops once the Editor asks to quit
     while not editor.should_quit:
         # wait up to 50ms for a key; returns early if one arrives
-        ready, _, _ = select.select([fd], [], [], 0.05)
+        ready = terminal.wait_for_input(0.05)
 
-        if needs_redraw or resized:
-            needs_redraw = resized = False
+        if needs_redraw or terminal.resized:
+            needs_redraw = terminal.resized = False
             render(editor)
 
         if not ready:
             continue  # timed out, no key, loop again
 
         # one read per ready event; a paste can bring several keys at once
-        keys = key_decoder.feed(os.read(fd, 1024))
+        keys = key_decoder.feed(terminal.read_bytes())
         needs_redraw = handle_keys(editor, keys)
 
 
@@ -113,11 +85,5 @@ def handle_keys(editor: Editor, keys: list[Key]) -> bool:
     return needs_redraw
 
 
-def clean_and_exit():
-    termios.tcsetattr(fd, termios.TCSADRAIN, old)
-    sys.stdout.write("\x1b[?1049l")   # exit alternate screen
-    sys.stdout.write("\x1b[?25h")   # reset cursor
-    sys.stdout.flush()
-
-
-main()
+if __name__ == "__main__":
+    main()

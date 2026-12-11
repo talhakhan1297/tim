@@ -1,10 +1,12 @@
 import os
 import string
+import subprocess
 import sys
 import unittest
 
-from helpers import (ALT_SCREEN, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
-                     UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, run_in_pty)
+from helpers import (ALT_SCREEN, EXIT_ALT_SCREEN, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
+                     UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, resize_to,
+                     run_in_pty)
 
 UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
 CTRL_C = b"\x03"
@@ -58,6 +60,47 @@ class TestIssue9BadArguments(TimCase):
         path = self.make_file("accent.txt", "ok\ncafé\n".encode())
         self.assert_rejected([sys.executable, MAIN_PATH, path],
                              "[ERROR] Zero-width characters are not supported (line 2)")
+
+
+class TestEntryModule(unittest.TestCase):
+    """The entry module runs tim only as a program; importing it does nothing."""
+
+    def test_importing_main_without_a_terminal_does_nothing(self):
+        result = subprocess.run(
+            [sys.executable, "-c", f"import sys; sys.path.insert(0, {SRC_DIR!r}); import main"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
+
+class TestTerminalIsRestored(TimCase):
+    """However tim exits, the terminal is restored (Ctrl+C, :q and :wq are checked by run_tim)."""
+
+    def test_an_exception_restores_the_terminal_before_the_traceback(self):
+        path = self.make_file("file.txt")
+        # run tim with key handling broken, so the first key raises
+        program = (f"import sys; sys.path.insert(0, {SRC_DIR!r}); sys.argv = ['main.py', {path!r}]\n"
+                   "import main\n"
+                   "def broken(self, key): raise RuntimeError('broken key handling')\n"
+                   "main.Editor.handle = broken\n"
+                   "main.main()\n")
+        code, output, timed_out = run_in_pty([sys.executable, "-c", program], keys=[b"x"])
+
+        self.assertFalse(timed_out)
+        self.assertNotEqual(code, 0)
+        self.assertIn("broken key handling", output)
+        # restored first, so the traceback shows on the shell's screen
+        before_traceback = output[:output.index("Traceback")]
+        self.assertTrue(before_traceback.endswith(EXIT_ALT_SCREEN + "\x1b[?25h"))
+
+
+class TestResizing(TimCase):
+
+    def test_resizing_redraws_with_the_command_field_on_the_new_last_row(self):
+        output = self.run_tim([resize_to(40, 10), CTRL_C])
+
+        self.assertIn("\x1b[10;1H\x1b[2K", output)  # the Command field Row
+        self.assertEqual(last_cursor(output), (10, 1))
 
 
 class TestKeyReading(TimCase):

@@ -3,6 +3,7 @@ import io
 import os
 import re
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -93,6 +94,7 @@ def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=PTY_ROWS
     """
     Run argv attached to a pseudo-terminal. Once the editor has entered the
     alternate screen, send each key in `keys` (with a short pause between).
+    A key may also be a `resize_to(cols, rows)` step.
     Returns (returncode, output_text, timed_out). Never hangs past `timeout`.
     """
     master, slave = os.openpty()
@@ -118,7 +120,7 @@ def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=PTY_ROWS
                 if next_key_at is None:
                     next_key_at = now + 0.2
                 if now >= next_key_at:
-                    os.write(master, pending_keys.pop(0))
+                    send(master, proc, pending_keys.pop(0))
                     next_key_at = now + 0.1
 
             ready, _, _ = select.select([master], [], [], 0.05)
@@ -139,6 +141,23 @@ def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=PTY_ROWS
         os.close(master)
 
     return proc.returncode, output.decode(errors="replace"), timed_out
+
+
+def send(master, proc, key):
+    """Write key bytes to the pty, or run a `resize_to(...)` step."""
+    if callable(key):
+        key(master, proc)
+    else:
+        os.write(master, key)
+
+
+def resize_to(cols, rows):
+    """A step for run_in_pty's keys that resizes the pty, as dragging a terminal window does."""
+    def resize(master, proc):
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        # tim's pty isn't its controlling terminal, so the kernel won't send this itself
+        proc.send_signal(signal.SIGWINCH)
+    return resize
 
 
 PLACED_CURSOR_RE = re.compile(r"\x1b\[(\d+);(\d+)H\x1b\[\?25h")
