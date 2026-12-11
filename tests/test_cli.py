@@ -5,8 +5,8 @@ import sys
 import unittest
 
 from helpers import (ALT_SCREEN, EXIT_ALT_SCREEN, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
-                     UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, resize_to,
-                     run_in_pty)
+                     UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, make_read_only,
+                     resize_to, run_in_pty)
 
 UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
 CTRL_C = b"\x03"
@@ -60,6 +60,12 @@ class TestIssue9BadArguments(TimCase):
         path = self.make_file("accent.txt", "ok\ncafé\n".encode())
         self.assert_rejected([sys.executable, MAIN_PATH, path],
                              "[ERROR] Zero-width characters are not supported (line 2)")
+
+    def test_file_that_is_not_utf8_text_is_refused(self):
+        # 0xff never appears in UTF-8
+        path = self.make_file("binary.txt", b"ok\n\xff\n")
+        self.assert_rejected([sys.executable, MAIN_PATH, path],
+                             "[ERROR] File is not UTF-8 text")
 
 
 class TestEntryModule(unittest.TestCase):
@@ -235,6 +241,19 @@ class TestCommands(TimCase):
 
         self.assertEqual(self.file_on_disk(), b"hello\nworld")
 
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write to a read-only file")
+    def test_wq_on_a_read_only_file_keeps_tim_running(self):
+        self.path = self.make_file("file.txt", b"hello\nworld\n")
+        make_read_only(self, self.path)
+        keys = [b"i", b"X", ESC, b":wq", ENTER, b"x", CTRL_C]
+
+        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, self.path], keys=keys)
+
+        # still running after :wq: "x" reached the cleared Command field, Ctrl+C quit
+        self.assert_quit_cleanly(code, output, timed_out)
+        self.assertEqual(last_command_field(output), "x")
+        self.assertEqual(self.file_on_disk(), b"hello\nworld\n")
 
     def test_other_text_just_clears_the_command_field(self):
         for text in (b"abc", b":ww", b"w", b":W", b": w", b":qw"):
