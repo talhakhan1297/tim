@@ -1,10 +1,12 @@
 import os
 import string
+import subprocess
 import sys
 import unittest
 
-from helpers import (ALT_SCREEN, FRAME_START, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
-                     UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, run_in_pty)
+from helpers import (ALT_SCREEN, EXIT_ALT_SCREEN, MAIN_PATH, PTY_ROWS, SRC_DIR, TIM_PATH,
+                     UNSUPPORTED_KEYS, TimCase, last_command_field, last_cursor, make_read_only,
+                     resize_to, run_in_pty)
 
 UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
 CTRL_C = b"\x03"
@@ -20,77 +22,6 @@ class TestIssue4EmptyFile(TimCase):
 
     def test_arrow_keys_in_empty_file(self):
         self.run_tim([b"i", RIGHT, LEFT, DOWN, UP, CTRL_C], content=b"")
-
-
-class RefusedFileCase(TimCase):
-    def assert_refused(self, content, message="[ERROR]"):
-        path = self.make_file("refused.txt", content)
-        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, path])
-
-        self.assertFalse(timed_out)
-        self.assertIn(message, output)
-        self.assertNotIn("Traceback", output)
-        self.assertNotIn(ALT_SCREEN.decode(), output)
-        self.assertNotEqual(code, 0)
-
-
-class TestControlCharactersRefused(RefusedFileCase):
-    """Files with control characters other than the line endings are refused."""
-
-    def test_form_feed(self):
-        self.assert_refused(b"ok\na\x0cb\n",
-                            "[ERROR] Control characters are not supported (line 2)")
-
-    def test_next_line_character(self):
-        self.assert_refused("ok\nfine\nx\x85y\n".encode(),
-                            "[ERROR] Control characters are not supported (line 3)")
-
-    def test_lone_carriage_return_in_the_middle_of_a_line(self):
-        self.assert_refused(b"ok\nab\rcd\n",
-                            "[ERROR] Control characters are not supported (line 2)")
-
-    def test_tab_keeps_its_own_message(self):
-        self.assert_refused(b"ok\na\tb\n", "[ERROR] Tabs are not supported (line 2)")
-
-    def test_zero_width_format_characters(self):
-        for char in ("﻿", "​"):  # byte-order mark, zero-width space
-            with self.subTest(char=char):
-                self.assert_refused(f"ok\na{char}b\n".encode(),
-                                    "[ERROR] Control characters are not supported (line 2)")
-
-    def test_line_separator(self):
-        self.assert_refused("ok\na b\n".encode(),
-                            "[ERROR] Control characters are not supported (line 2)")
-
-
-class TestWideCharactersAndTabsRefused(RefusedFileCase):
-    """Files with wide characters or tabs are refused before the editor opens."""
-
-    def test_cjk_characters(self):
-        self.assert_refused("hello\n日本語\n")
-
-    def test_emoji(self):
-        self.assert_refused("ok\nnice 😀\n")
-
-    def test_fullwidth_letter(self):
-        self.assert_refused("Ａ\n")  # fullwidth A
-
-    def test_tab_at_start_of_line(self):
-        self.assert_refused("ok\n\tindented\n")
-
-    def test_tab_in_middle_of_line(self):
-        self.assert_refused("a\tb\n")
-
-    def test_narrow_non_ascii_still_opens(self):
-        output = self.run_tim([CTRL_C], content="café naïve\n")
-
-        self.assertIn(ALT_SCREEN.decode(), output, "editor never opened")
-
-    def test_non_breaking_space_still_opens(self):
-        # a space separator, one column wide: not a control character
-        output = self.run_tim([CTRL_C], content="a b\n")
-
-        self.assertIn(ALT_SCREEN.decode(), output, "editor never opened")
 
 
 class TestIssue9BadArguments(TimCase):
@@ -117,6 +48,66 @@ class TestIssue9BadArguments(TimCase):
 
     def test_directory_instead_of_file(self):
         self.assert_rejected([sys.executable, MAIN_PATH, SRC_DIR], "[ERROR] Not a file")
+
+    def test_refused_file_content(self):
+        # which characters are refused is tested in test_support.py
+        path = self.make_file("refused.txt", b"ok\na\tb\n")
+        self.assert_rejected([sys.executable, MAIN_PATH, path],
+                             "[ERROR] File has unsupported characters")
+
+    def test_combining_mark_is_refused(self):
+        # "e" followed by a combining acute accent: the accent takes zero columns
+        path = self.make_file("accent.txt", "ok\ncafé\n".encode())
+        self.assert_rejected([sys.executable, MAIN_PATH, path],
+                             "[ERROR] File has unsupported characters")
+
+    def test_file_that_is_not_utf8_text_is_refused(self):
+        # 0xff never appears in UTF-8
+        path = self.make_file("binary.txt", b"ok\n\xff\n")
+        self.assert_rejected([sys.executable, MAIN_PATH, path],
+                             "[ERROR] File is not UTF-8 text")
+
+
+class TestEntryModule(unittest.TestCase):
+    """The entry module runs tim only as a program; importing it does nothing."""
+
+    def test_importing_main_without_a_terminal_does_nothing(self):
+        result = subprocess.run(
+            [sys.executable, "-c", f"import sys; sys.path.insert(0, {SRC_DIR!r}); import main"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
+
+class TestTerminalIsRestored(TimCase):
+    """However tim exits, the terminal is restored (Ctrl+C, :q and :wq are checked by run_tim)."""
+
+    def test_an_exception_restores_the_terminal_before_the_traceback(self):
+        path = self.make_file("file.txt")
+        # run tim with key handling broken, so the first key raises
+        program = (f"import sys; sys.path.insert(0, {SRC_DIR!r}); sys.argv = ['main.py', {path!r}]\n"
+                   "import main\n"
+                   "from presentation.editor.editor_cubit import EditorCubit\n"
+                   "def broken(self, input): raise RuntimeError('broken key handling')\n"
+                   "EditorCubit._on_input = broken\n"
+                   "main.main()\n")
+        code, output, timed_out = run_in_pty([sys.executable, "-c", program], keys=[b"x"])
+
+        self.assertFalse(timed_out)
+        self.assertNotEqual(code, 0)
+        self.assertIn("broken key handling", output)
+        # restored first, so the traceback shows on the shell's screen
+        before_traceback = output[:output.index("Traceback")]
+        self.assertTrue(before_traceback.endswith(EXIT_ALT_SCREEN + "\x1b[?25h"))
+
+
+class TestResizing(TimCase):
+
+    def test_resizing_redraws_with_the_command_field_on_the_new_last_row(self):
+        output = self.run_tim([resize_to(40, 10), CTRL_C])
+
+        self.assertIn("\x1b[10;1H\x1b[2K", output)  # the Command field Row
+        self.assertEqual(last_cursor(output), (10, 1))
 
 
 class TestKeyReading(TimCase):
@@ -162,13 +153,6 @@ class TestKeyReading(TimCase):
         output = self.run_tim([b"i", ESC + ESC, CTRL_C])
 
         self.assertEqual(last_cursor(output), (ROWS, 1))
-
-    def test_unsupported_keys_are_ignored(self):
-        for name, sequence in UNSUPPORTED_KEYS.items():
-            with self.subTest(name):
-                output = self.run_tim([b"i", sequence + RIGHT, CTRL_C])
-
-                self.assertEqual(last_cursor(output), (1, 2))
 
 
 class TestModesAndActions(TimCase):
@@ -224,81 +208,13 @@ class TestModesAndActions(TimCase):
 
 
 class TestCommandField(TimCase):
-    """In COMMAND mode, typing edits the Command field at the Command cursor."""
+    """Typed keys reach the Command field; its rules are tested in test_keys.py."""
 
     def test_typed_characters_appear_in_the_command_field(self):
         output = self.run_tim([b":", b"w", b"x", CTRL_C])
 
         self.assertEqual(last_command_field(output), ":wx")
         self.assertEqual(last_cursor(output), (ROWS, 4))
-
-    def test_backspace_deletes_the_character_before_the_command_cursor(self):
-        output = self.run_tim([b":wx", BACKSPACE, CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":w")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_backspace_at_the_start_of_the_command_field_does_nothing(self):
-        output = self.run_tim([BACKSPACE, b":w", CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":w")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-
-    def test_left_and_right_move_the_command_cursor_to_fix_a_typo(self):
-        output = self.run_tim([b":wxq", LEFT, BACKSPACE, LEFT, RIGHT, CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":wq")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_typing_inserts_at_the_command_cursor(self):
-        output = self.run_tim([b":q", LEFT, b"w", CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":wq")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_left_stops_at_the_start_of_the_command_field(self):
-        output = self.run_tim([b"ab", LEFT, LEFT, LEFT, LEFT, b"x", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "xab")
-        self.assertEqual(last_cursor(output), (ROWS, 2))
-
-    def test_right_stops_at_the_end_of_the_command_field(self):
-        output = self.run_tim([b"ab", LEFT, RIGHT, RIGHT, RIGHT, b"y", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "aby")
-        self.assertEqual(last_cursor(output), (ROWS, 4))
-
-    def test_up_and_down_do_nothing_in_the_command_field(self):
-        output = self.run_tim([b":wq", LEFT, UP, DOWN, CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":wq")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_up_and_down_do_not_redraw_the_screen(self):
-        output = self.run_tim([UP, DOWN, UP, CTRL_C])
-
-        self.assertEqual(output.count(FRAME_START), 1, "only the first frame should be drawn")
-
-
-    def test_i_clears_a_half_typed_command(self):
-        output = self.run_tim([b":w", b"i", ESC, b"x", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "x")
-        self.assertEqual(last_cursor(output), (ROWS, 2))
-
-
-    def test_narrow_non_ascii_characters_can_be_typed(self):
-        output = self.run_tim(["é".encode(), b"x", CTRL_C])
-
-        self.assertEqual(last_command_field(output), "éx")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
-
-    def test_wide_characters_and_tab_are_ignored(self):
-        output = self.run_tim([b":", "日".encode(), "😀".encode(), b"\t", b"w", CTRL_C])
-
-        self.assertEqual(last_command_field(output), ":w")
-        self.assertEqual(last_cursor(output), (ROWS, 3))
 
 
 class TestCommands(TimCase):
@@ -326,6 +242,20 @@ class TestCommands(TimCase):
 
         self.assertEqual(self.file_on_disk(), b"hello\nworld")
 
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write to a read-only file")
+    def test_wq_on_a_read_only_file_keeps_tim_running(self):
+        self.path = self.make_file("file.txt", b"hello\nworld\n")
+        make_read_only(self, self.path)
+        keys = [b"i", b"X", ESC, b":wq", ENTER, b"x", CTRL_C]
+
+        code, output, timed_out = run_in_pty([sys.executable, MAIN_PATH, self.path], keys=keys)
+
+        # still running after :wq: "x" reached the cleared Command field, Ctrl+C quit
+        self.assert_quit_cleanly(code, output, timed_out)
+        self.assertIn("[ERROR] Permission denied", output)
+        self.assertEqual(last_command_field(output), "x")
+        self.assertEqual(self.file_on_disk(), b"hello\nworld\n")
 
     def test_other_text_just_clears_the_command_field(self):
         for text in (b"abc", b":ww", b"w", b":W", b": w", b":qw"):
@@ -402,6 +332,12 @@ class TestInsertTyping(InsertEditingCase):
 
         self.assertEqual(saved, "aéßxb".encode())
 
+    def test_non_breaking_space_can_be_typed(self):
+        # Option+Space on macOS; one column wide, like a file may hold
+        saved = self.edit(RIGHT + " ".encode() + b"x", content=b"ab")
+
+        self.assertEqual(saved, "a xb".encode())
+
     def test_wide_characters_are_ignored(self):
         saved = self.edit(b"a" + "日".encode() + b"b" + "😀".encode() + "Ａ".encode() + b"c",
                           content=b"hello")
@@ -414,62 +350,8 @@ class TestInsertTyping(InsertEditingCase):
         self.assertEqual(saved, b"a    Xb")
 
 
-class TestInsertEnter(InsertEditingCase):
-    """`Enter` splits the Line at the Cursor."""
-
-    def test_enter_splits_the_line_and_puts_the_cursor_at_the_start_of_the_second(self):
-        saved = self.edit(RIGHT * 2 + ENTER + b"X", content=b"hello\nworld")
-
-        self.assertEqual(saved, b"he\nXllo\nworld")
-
-    def test_enter_at_the_end_of_a_line_creates_an_empty_line_below(self):
-        saved = self.edit(RIGHT * 2 + ENTER, content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\n\ncd")
-
-    def test_enter_at_the_end_of_the_last_line(self):
-        saved = self.edit(RIGHT * 2 + ENTER + b"X", content=b"ab")
-
-        self.assertEqual(saved, b"ab\nX")
-
-    def test_enter_at_the_start_of_a_line_puts_an_empty_line_above(self):
-        saved = self.edit(DOWN + ENTER + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\n\nXcd")
-
-    def test_enter_in_an_empty_file(self):
-        saved = self.edit(ENTER + ENTER, content=b"")
-
-        self.assertEqual(saved, b"\n\n")
-
-
-class TestInsertBackspace(InsertEditingCase):
-    """`Backspace` deletes before the Cursor, or joins the Line onto the previous one."""
-
-    def test_backspace_deletes_the_character_before_the_cursor(self):
-        saved = self.edit(RIGHT * 3 + BACKSPACE + b"X", content=b"hello")
-
-        self.assertEqual(saved, b"heXlo")
-
-    def test_backspace_past_the_end_of_a_line_deletes_its_last_character(self):
-        saved = self.edit(RIGHT * 5 + BACKSPACE + BACKSPACE + b"X", content=b"hello\nworld")
-
-        self.assertEqual(saved, b"helX\nworld")
-
-    def test_backspace_at_the_start_of_a_line_joins_it_onto_the_previous_one(self):
-        saved = self.edit(DOWN + BACKSPACE + b"X", content=b"ab\ncd\nef")
-
-        self.assertEqual(saved, b"abXcd\nef")
-
-    def test_backspace_removes_an_empty_line(self):
-        saved = self.edit(DOWN + BACKSPACE + b"X", content=b"ab\n\ncd")
-
-        self.assertEqual(saved, b"abX\ncd")
-
-    def test_backspace_at_the_start_of_the_first_line_does_nothing(self):
-        saved = self.edit(BACKSPACE + BACKSPACE + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"Xab\ncd")
+class TestInsertEnterAndBackspace(InsertEditingCase):
+    """`Enter` and `Backspace` reach the Text; their rules are tested in test_text.py."""
 
     def test_backspace_undoes_enter(self):
         saved = self.edit(RIGHT * 2 + ENTER + BACKSPACE + b"X", content=b"hello")
@@ -523,76 +405,6 @@ class TestInsertModeInput(InsertEditingCase):
         output = self.run_tim([b"i", RIGHT * 79, CTRL_C], content=b"a" * 79 + b"\nb")
 
         self.assertEqual(last_cursor(output), (1, 80))
-
-
-class TestInsertMovingTheCursor(InsertEditingCase):
-    """Arrow keys move the Cursor from 0 to the Line's length inclusive."""
-
-    def test_right_moves_up_to_one_past_the_last_character(self):
-        saved = self.edit(RIGHT * 3 + b"X", content=b"abc\ndef")
-
-        self.assertEqual(saved, b"abcX\ndef")
-
-    def test_right_at_the_end_of_a_line_moves_to_the_start_of_the_next(self):
-        saved = self.edit(RIGHT * 3 + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\nXcd")
-
-    def test_right_at_the_end_of_the_last_line_does_nothing(self):
-        saved = self.edit(RIGHT * 5 + b"X", content=b"ab")
-
-        self.assertEqual(saved, b"abX")
-
-    def test_left_at_the_start_of_a_line_moves_past_the_end_of_the_previous(self):
-        saved = self.edit(DOWN + LEFT + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"abX\ncd")
-
-    def test_left_at_the_start_of_the_first_line_does_nothing(self):
-        saved = self.edit(LEFT + LEFT + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"Xab\ncd")
-
-    def test_down_keeps_the_column_when_the_next_line_is_long_enough(self):
-        saved = self.edit(RIGHT * 3 + DOWN + b"X", content=b"abcdef\nghijkl")
-
-        self.assertEqual(saved, b"abcdef\nghiXjkl")
-
-    def test_down_onto_a_shorter_line_moves_past_its_last_character(self):
-        saved = self.edit(RIGHT * 5 + DOWN + b"X", content=b"abcdef\ngh")
-
-        self.assertEqual(saved, b"abcdef\nghX")
-
-    def test_down_from_past_the_end_onto_a_line_of_the_same_length(self):
-        saved = self.edit(RIGHT * 2 + DOWN + b"X", content=b"ab\ncd")
-
-        self.assertEqual(saved, b"ab\ncdX")
-
-    def test_up_keeps_the_column_when_the_line_above_is_long_enough(self):
-        saved = self.edit(DOWN + RIGHT * 2 + UP + b"X", content=b"abcdef\nghijkl")
-
-        self.assertEqual(saved, b"abXcdef\nghijkl")
-
-    def test_up_onto_a_shorter_line_moves_past_its_last_character(self):
-        saved = self.edit(DOWN + RIGHT * 5 + UP + b"X", content=b"ab\nghijkl")
-
-        self.assertEqual(saved, b"abX\nghijkl")
-
-    def test_up_onto_an_empty_line(self):
-        saved = self.edit(DOWN + RIGHT * 2 + UP + b"X", content=b"\nghijkl")
-
-        self.assertEqual(saved, b"X\nghijkl")
-
-    def test_up_on_the_first_line_does_nothing(self):
-        saved = self.edit(RIGHT + UP + b"X", content=b"abc\ndef")
-
-        self.assertEqual(saved, b"aXbc\ndef")
-
-    def test_down_on_the_last_line_does_nothing(self):
-        saved = self.edit(DOWN + RIGHT + DOWN + b"X", content=b"abc\ndef")
-
-        self.assertEqual(saved, b"abc\ndXef")
-
 
 
 if __name__ == "__main__":

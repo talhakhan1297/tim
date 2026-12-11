@@ -1,9 +1,8 @@
-import copy
 import fcntl
-import io
 import os
 import re
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -11,7 +10,6 @@ import tempfile
 import termios
 import time
 import unittest
-from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_DIR = os.path.join(REPO_ROOT, "src")
@@ -21,20 +19,50 @@ TIM_PATH = os.path.join(REPO_ROOT, "tim")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-import state as state_module  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
 
-_INITIAL_STATE = copy.deepcopy(state_module.state)
-
-
-def reset_state(**overrides):
-    # render/input_handler hold a reference to this same dict, so mutate it
-    state_module.state.clear()
-    state_module.state.update(copy.deepcopy(_INITIAL_STATE))
-    state_module.state.update(overrides)
-    return state_module.state
+from domain.text import Position  # noqa: E402
+from presentation.editor import EditorCubit, EditorState, Mode, frame  # noqa: E402
 
 
-VISIBLE_ROW_RE = re.compile(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)")
+@dataclass
+class Draft:
+    """A mutable stand-in for an EditorState, so screen tests can move the Cursor between frames."""
+    lines: list
+    cy: int = 0
+    cx: int = 0
+    mode: Mode = Mode.COMMAND
+    command: str = ""
+    command_cursor: int = 0
+
+
+def make_editor(lines=None, cy=0, cx=0, mode=Mode.COMMAND, command_field=None) -> Draft:
+    """A Draft of `lines` with the Cursor at (cy, cx), in `mode`, holding `command_field` (text, cursor)."""
+    command, command_cursor = command_field or ("", 0)
+    return Draft([""] if lines is None else lines, cy, cx, mode, command, command_cursor)
+
+
+def make_command_field(text, cursor=None) -> tuple[str, int]:
+    """A Command field holding `text`, with the Command cursor at `cursor` (default: the end)."""
+    return text, len(text) if cursor is None else cursor
+
+
+class Screen:
+    """Draws Drafts as the cubit and view do, keeping the Scroll between frames."""
+
+    def __init__(self, scroll=0):
+        self.scroll = scroll
+
+    def frame(self, editor: Draft, total_cols: int, total_rows: int) -> str:
+        state = EditorState("", list(editor.lines), Position(editor.cy, editor.cx), editor.mode,
+                            editor.command, editor.command_cursor, self.scroll, (total_cols, total_rows))
+        cubit = EditorCubit(state, inputs=None, files=None, on_change=lambda state: None)
+        cubit.emit(state)  # the cubit keeps the Cursor in view on every change
+        self.scroll = cubit.state.scroll
+        return frame(cubit.state)
+
+
+ROW_RE = re.compile(r"\x1b\[(\d+);1H\x1b\[2K([^\x1b]*)")
 CURSOR_RE = re.compile(r"\x1b\[(-?\d+);(-?\d+)H\x1b\[\?25h$")
 
 
@@ -42,7 +70,7 @@ class Frame:
     def __init__(self, raw: str, usable_text_rows: int):
         self.raw = raw
         self.rows = {}
-        for row, text in VISIBLE_ROW_RE.findall(raw):
+        for row, text in ROW_RE.findall(raw):
             row = int(row)
             if row <= usable_text_rows:
                 self.rows[row] = text
@@ -55,22 +83,15 @@ class Frame:
         return self.rows.get(n, "")
 
 
-def render_frame(cols: int, rows: int) -> Frame:
-    """Call render() with a fake terminal of cols x rows and parse what it wrote."""
-    import render
-
-    out = io.StringIO()
-    with mock.patch.object(render.os, "get_terminal_size",
-                           return_value=os.terminal_size((cols, rows))), \
-            mock.patch.object(render.sys, "stdout", out):
-        render.render()
-    return Frame(out.getvalue(), usable_text_rows=rows - 2)
+def render_frame(screen: Screen, editor: Draft, cols: int, rows: int) -> Frame:
+    """Draw `editor` on `screen` for a terminal of cols x rows and parse the frame."""
+    return Frame(screen.frame(editor, cols, rows), usable_text_rows=rows - 2)
 
 
 ALT_SCREEN = b"\x1b[?1049h"
 EXIT_ALT_SCREEN = "\x1b[?1049l"
 
-FRAME_START = "\x1b[?25l\x1b[H"  # every render() begins by hiding the cursor and going home
+FRAME_START = "\x1b[?25l\x1b[H"  # every frame begins by hiding the cursor and going home
 
 PTY_ROWS = 24  # run_in_pty's default terminal height; the Command field is the last Row
 
@@ -79,6 +100,7 @@ def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=PTY_ROWS
     """
     Run argv attached to a pseudo-terminal. Once the editor has entered the
     alternate screen, send each key in `keys` (with a short pause between).
+    A key may also be a `resize_to(cols, rows)` step.
     Returns (returncode, output_text, timed_out). Never hangs past `timeout`.
     """
     master, slave = os.openpty()
@@ -104,7 +126,7 @@ def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=PTY_ROWS
                 if next_key_at is None:
                     next_key_at = now + 0.2
                 if now >= next_key_at:
-                    os.write(master, pending_keys.pop(0))
+                    send(master, proc, pending_keys.pop(0))
                     next_key_at = now + 0.1
 
             ready, _, _ = select.select([master], [], [], 0.05)
@@ -125,6 +147,23 @@ def run_in_pty(argv, keys=(), cwd=REPO_ROOT, timeout=5.0, cols=80, rows=PTY_ROWS
         os.close(master)
 
     return proc.returncode, output.decode(errors="replace"), timed_out
+
+
+def send(master, proc, key):
+    """Write key bytes to the pty, or run a `resize_to(...)` step."""
+    if callable(key):
+        key(master, proc)
+    else:
+        os.write(master, key)
+
+
+def resize_to(cols, rows):
+    """A step for run_in_pty's keys that resizes the pty, as dragging a terminal window does."""
+    def resize(master, proc):
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        # tim's pty isn't its controlling terminal, so the kernel won't send this itself
+        proc.send_signal(signal.SIGWINCH)
+    return resize
 
 
 PLACED_CURSOR_RE = re.compile(r"\x1b\[(\d+);(\d+)H\x1b\[\?25h")
@@ -166,15 +205,21 @@ UNSUPPORTED_KEYS = {
 }
 
 
+def make_read_only(test: unittest.TestCase, path: str):
+    """Make the file at `path` read-only until `test` ends."""
+    mode = os.stat(path).st_mode
+    os.chmod(path, 0o444)
+    test.addCleanup(os.chmod, path, mode)
+
+
 class TimCase(unittest.TestCase):
     """Runs tim in a pseudo-terminal on files in a temporary directory."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
+        # a cleanup, not tearDown, so it runs after any cleanup a test adds
+        self.addCleanup(self._tmp.cleanup)
         self.tmp = self._tmp.name
-
-    def tearDown(self):
-        self._tmp.cleanup()
 
     def make_file(self, name: str, content=b"hello\n") -> str:
         """Write `content` (bytes, or str as UTF-8) to a new file and return its path."""
