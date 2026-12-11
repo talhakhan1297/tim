@@ -6,11 +6,11 @@ import termios
 import tty
 
 from data import opened_file
-from presentation.view import render
 from domain.characters import first_refusal
 from domain.editor import Editor
 from domain.keys import Key, KeyDecoder
 from domain.text import Text
+from presentation.screen import Screen
 
 fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
@@ -22,10 +22,11 @@ resized = False
 def main():
     path = handle_args()
     editor = Editor(read_file(path), save=save_to(path))
+    screen = Screen()
 
     try:
-        setup_editor(editor)
-        loop(editor)
+        setup_editor(editor, screen)
+        loop(editor, screen)
 
     finally:
         clean_and_exit()
@@ -49,12 +50,12 @@ def save_to(path: str):
     return save
 
 
-def setup_editor(editor: Editor):
+def setup_editor(editor: Editor, screen: Screen):
     tty.setraw(fd)
     sys.stdout.write("\x1b[?1049h")   # enter alternate screen
     sys.stdout.write("\x1b[2J")       # clear screen
     sys.stdout.flush()
-    render(editor)
+    draw(editor, screen)
 
     signal.signal(signal.SIGWINCH, on_resize)
 
@@ -80,7 +81,7 @@ def read_file(path: str) -> Text:
     return Text(lines)
 
 
-def loop(editor: Editor):
+def loop(editor: Editor, screen: Screen):
     global resized
     # keeps an incomplete UTF-8 character at the end of one read for the next read
     key_decoder = KeyDecoder()
@@ -93,7 +94,7 @@ def loop(editor: Editor):
 
         if needs_redraw or resized:
             needs_redraw = resized = False
-            render(editor)
+            draw(editor, screen)
 
         if not ready:
             continue  # timed out, no key, loop again
@@ -101,6 +102,12 @@ def loop(editor: Editor):
         # one read per ready event; a paste can bring several keys at once
         keys = key_decoder.feed(os.read(fd, 1024))
         needs_redraw = handle_keys(editor, keys)
+
+
+def draw(editor: Editor, screen: Screen):
+    """Write one frame of `editor` for the terminal's current size, in one go."""
+    sys.stdout.write(screen.frame(editor, *os.get_terminal_size()))
+    sys.stdout.flush()
 
 
 def handle_keys(editor: Editor, keys: list[Key]) -> bool:

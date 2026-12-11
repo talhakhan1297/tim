@@ -1,110 +1,111 @@
-import os
-import sys
+from dataclasses import dataclass
 
 from domain.editor import Editor, Mode
-
-# Which Row of the wrapped Lines is at the top of the screen; kept between
-# frames so the screen only scrolls when the Cursor's Row would leave it
-scroll = 0
+from domain.text import Text
 
 
-def render(editor: Editor):
-    global scroll
-    total_cols, total_rows = os.get_terminal_size()
+@dataclass
+class View:
+    """What one frame shows, worked out from the Editor and the terminal size."""
 
-    # hide cursor, move cursor to top left (1, 1)
-    terminal_commands = ["\x1b[?25l", "\x1b[H"]
+    rows: list[str]  # the Rows of text shown, top to bottom
+    terminal_cursor: tuple[int, int]  # where the terminal's cursor goes, 1-based (row, col)
+    command_field: str  # what the Command field Row shows, cut to the text width
+    text_width: int  # how many columns a Row of text uses
 
-    # total text rows are 2 less, last 2 are the separator Row and the Command field
-    usable_text_rows = total_rows - 2
 
-    # total text cols are 1 less, to stay off the last column (pending wrap)
-    useable_text_cols = total_cols - 1
+def compute_view(editor: Editor, cols: int, rows: int, scroll: int) -> tuple[View | None, int]:
+    """
+    The View of `editor` on a terminal of cols x rows, starting from `scroll`,
+    and the Scroll that View is shown at. No View (and the same Scroll) when
+    the terminal is too small to draw on.
+    """
+    if cols < 2 or rows < 3:
+        return None, scroll
 
-    # every row of the whole file, each line wrapped to the text width
-    file_rows = []
-
-    if total_cols < 2 or total_rows < 3:
-        sys.stdout.write("\x1b[2J\x1b[H")
-        sys.stdout.flush()
-        return
+    # stay off the last column, so the terminal never wraps a Row on its own
+    text_width = cols - 1
+    # the last 2 Rows are the separator Row and the Command field
+    text_rows = rows - 2
 
     text = editor.text
+    file_rows, line_start, line_end = wrap_lines(text.lines, text.cy, text_width)
+    row_in_line, cursor_col = cursor_row_and_col(text, text_width)
+    cursor_row = line_start + row_in_line
+    scroll = clamp_scroll(scroll, len(file_rows), line_start, line_end, cursor_row, text_rows)
 
-    # 0-based rows. start and end of cy's wrapped version in file_rows.
-    wrapped_line_start = 0
-    wrapped_line_end = 0
-    for index, line in enumerate(text.lines):
-        if index == text.cy:
-            wrapped_line_start = len(file_rows)
-
-        file_rows.extend(wrap(line, useable_text_cols))
-
-        if index == text.cy:
-            wrapped_line_end = len(file_rows) - 1
-
-    # Cursor's row offset within its line and its column on screen
-    cursor_row_in_line = text.cx // useable_text_cols
-    tcursor_col = text.cx % useable_text_cols + 1
-
-    # Cursor past the end of a line that exactly fills its last row: keep it
-    # on that row, in the column just past the wrap width (the last column)
-    cursor_line_length = len(text.lines[text.cy]) if text.lines else 0
-    if (text.cx == cursor_line_length and cursor_line_length > 0
-            and cursor_line_length % useable_text_cols == 0):
-        cursor_row_in_line -= 1
-        tcursor_col = useable_text_cols + 1
-
-    # row in the whole wrapped file that holds the cursor
-    cursor_visual = wrapped_line_start + cursor_row_in_line
-
-    # never scroll past the end of the file (stale scroll after a resize)
-    scroll = min(scroll, max(0, len(file_rows) - usable_text_rows))
-    # line starts above the screen: show it from its first row
-    if wrapped_line_start < scroll:
-        scroll = wrapped_line_start
-    # line ends below the screen: scroll just enough to show its last row
-    if wrapped_line_end >= scroll + usable_text_rows:
-        scroll = wrapped_line_end - usable_text_rows + 1
-    # line taller than the screen: keep at least the cursor's row visible
-    scroll = min(scroll, cursor_visual)
-    scroll = max(scroll, cursor_visual - usable_text_rows + 1)
-
-    tcursor_row = cursor_visual - scroll + 1
-
-    shown_rows = file_rows[scroll:scroll + usable_text_rows]
-
-    for i in range(usable_text_rows):
-        # set cursor to each index+1 and clears that whole row
-        terminal_commands.append(f"\x1b[{i+1};1H\x1b[2K")
-
-        if i < len(shown_rows):
-            terminal_commands.append(shown_rows[i])
-
-    # Moves to second last row. Clears row. Write cols - 1 underscores.
-    terminal_commands.append(
-        f"\x1b[{total_rows-1};1H\x1b[2K" + "_" * useable_text_cols
-    )
-    # Moves to last row. Clears row. Writes the Command field for the mode.
-    if editor.mode is Mode.INSERT:
-        command_field = "-- INSERT --"
-    else:
-        command_field = editor.command_field.text
-    terminal_commands.append(
-        f"\x1b[{total_rows};1H\x1b[2K" + command_field[:useable_text_cols]
-    )
-
-    # In COMMAND mode the terminal cursor sits on the Command cursor instead.
     if editor.mode is Mode.COMMAND:
-        tcursor_row = total_rows
-        tcursor_col = min(total_cols, editor.command_field.cursor + 1)
+        # the terminal cursor sits on the Command cursor, kept on the screen
+        terminal_cursor = (rows, min(cols, editor.command_field.cursor + 1))
+    else:
+        terminal_cursor = (cursor_row - scroll + 1, cursor_col)
 
-    # Moves to cursor to decide place and shows it.
-    terminal_commands.append(f"\x1b[{tcursor_row};{tcursor_col}H\x1b[?25h")
+    view = View(
+        rows=file_rows[scroll:scroll + text_rows],
+        terminal_cursor=terminal_cursor,
+        command_field=command_field_text(editor)[:text_width],
+        text_width=text_width,
+    )
+    return view, scroll
 
-    # Write the whole list of command in one go and flushes it.
-    sys.stdout.write("".join(terminal_commands))
-    sys.stdout.flush()
+
+def wrap_lines(lines: list[str], cy: int, width: int) -> tuple[list[str], int, int]:
+    """
+    Every Row of the whole file, each Line wrapped to `width`, and the first
+    and last of those Rows that hold Line `cy` (the Cursor's Line).
+    """
+    file_rows = []
+    line_start = line_end = 0
+    for index, line in enumerate(lines):
+        if index == cy:
+            line_start = len(file_rows)
+        file_rows.extend(wrap(line, width))
+        if index == cy:
+            line_end = len(file_rows) - 1
+    return file_rows, line_start, line_end
+
+
+def cursor_row_and_col(text: Text, width: int) -> tuple[int, int]:
+    """Which Row of its Line the Cursor is on (0-based), and its column on screen (1-based)."""
+    row_in_line = text.cx // width
+    col = text.cx % width + 1
+
+    # Cursor past the end of a Line that exactly fills its last Row: keep it
+    # on that Row, in the column just past the wrap width (the last column)
+    line_length = len(text.lines[text.cy]) if text.lines else 0
+    if text.cx == line_length and line_length > 0 and line_length % width == 0:
+        row_in_line -= 1
+        col = width + 1
+
+    return row_in_line, col
+
+
+def clamp_scroll(scroll: int, total_rows: int, line_start: int, line_end: int,
+                 cursor_row: int, text_rows: int) -> int:
+    """
+    The Scroll closest to `scroll` that shows the whole Cursor's Line (Rows
+    line_start..line_end), or at least the Cursor's Row when the Line is
+    taller than the screen.
+    """
+    # never scroll past the end of the file (stale scroll after a resize)
+    scroll = min(scroll, max(0, total_rows - text_rows))
+    # Line starts above the screen: show it from its first Row
+    if line_start < scroll:
+        scroll = line_start
+    # Line ends below the screen: scroll just enough to show its last Row
+    if line_end >= scroll + text_rows:
+        scroll = line_end - text_rows + 1
+    # Line taller than the screen: keep at least the Cursor's Row visible
+    scroll = min(scroll, cursor_row)
+    scroll = max(scroll, cursor_row - text_rows + 1)
+    return scroll
+
+
+def command_field_text(editor: Editor) -> str:
+    """What the Command field Row says: the mode in INSERT mode, otherwise the Command field."""
+    if editor.mode is Mode.INSERT:
+        return "-- INSERT --"
+    return editor.command_field.text
 
 
 def wrap(line: str, width: int) -> list[str]:

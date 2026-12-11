@@ -1,5 +1,4 @@
 import fcntl
-import io
 import os
 import re
 import select
@@ -10,7 +9,6 @@ import tempfile
 import termios
 import time
 import unittest
-from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_DIR = os.path.join(REPO_ROOT, "src")
@@ -23,6 +21,7 @@ if SRC_DIR not in sys.path:
 from domain.command_field import CommandField  # noqa: E402
 from domain.editor import Editor, Mode  # noqa: E402
 from domain.text import Text  # noqa: E402
+from presentation.screen import Screen  # noqa: E402
 
 
 def make_editor(lines=None, cy=0, cx=0, mode=Mode.COMMAND, command_field=None, save=None) -> Editor:
@@ -69,22 +68,15 @@ class Frame:
         return self.rows.get(n, "")
 
 
-def render_frame(editor: Editor, cols: int, rows: int) -> Frame:
-    """Render `editor` on a fake terminal of cols x rows and parse what was written."""
-    from presentation import view
-
-    out = io.StringIO()
-    with mock.patch.object(view.os, "get_terminal_size",
-                           return_value=os.terminal_size((cols, rows))), \
-            mock.patch.object(view.sys, "stdout", out):
-        view.render(editor)
-    return Frame(out.getvalue(), usable_text_rows=rows - 2)
+def render_frame(screen: Screen, editor: Editor, cols: int, rows: int) -> Frame:
+    """Draw `editor` on `screen` for a terminal of cols x rows and parse the frame."""
+    return Frame(screen.frame(editor, cols, rows), usable_text_rows=rows - 2)
 
 
 ALT_SCREEN = b"\x1b[?1049h"
 EXIT_ALT_SCREEN = "\x1b[?1049l"
 
-FRAME_START = "\x1b[?25l\x1b[H"  # every render() begins by hiding the cursor and going home
+FRAME_START = "\x1b[?25l\x1b[H"  # every frame begins by hiding the cursor and going home
 
 PTY_ROWS = 24  # run_in_pty's default terminal height; the Command field is the last Row
 
