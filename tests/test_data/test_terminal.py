@@ -109,6 +109,35 @@ class TestEnteringAndLeaving(TerminalCase):
         self.assertEqual(signal.getsignal(signal.SIGWINCH), handler_before)
         self.assert_written(EXIT_ALT_SCREEN + SHOW_CURSOR)
 
+    def test_a_failure_while_entering_restores_the_terminal(self):
+        handler_before = signal.getsignal(signal.SIGWINCH)
+        with self.assertRaises(OSError):
+            with Terminal(fd=self.slave, out=FailingOut()):
+                self.fail("the with block should not run")
+
+        self.assertEqual(self.attributes(), self.attributes_before)
+        self.assertEqual(signal.getsignal(signal.SIGWINCH), handler_before)
+
+    def test_a_failure_installing_the_resize_handler_restores_the_terminal(self):
+        # e.g. signal handlers can only be installed from the main thread
+        with mock.patch("data.terminal.signal.signal", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                with self.terminal():
+                    self.fail("the with block should not run")
+
+        self.assertEqual(self.attributes(), self.attributes_before)
+        self.assert_written(ENTER_ALT_SCREEN + CLEAR + EXIT_ALT_SCREEN + SHOW_CURSOR)
+
+
+class FailingOut:
+    """An output stream that can't be written to (e.g. the terminal went away)."""
+
+    def write(self, _text):
+        raise OSError("can't write")
+
+    def flush(self):
+        pass
+
 
 class TestWriting(TerminalCase):
 
