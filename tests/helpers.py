@@ -1,4 +1,3 @@
-import copy
 import fcntl
 import io
 import os
@@ -21,21 +20,23 @@ TIM_PATH = os.path.join(REPO_ROOT, "tim")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-import state as state_module  # noqa: E402
 from domain.command_field import CommandField  # noqa: E402
+from domain.editor import Editor, Mode  # noqa: E402
 from domain.text import Text  # noqa: E402
 
-_INITIAL_STATE = copy.deepcopy(state_module.state)
 
-
-def reset_state(lines=None, cy=0, cx=0, **overrides):
-    # render/input_handler hold a reference to this same dict, so mutate it;
-    # lines, cy and cx build the Text (the Lines and the Cursor)
-    state_module.state.clear()
-    state_module.state.update(copy.deepcopy(_INITIAL_STATE))
-    state_module.state["text"] = Text([""] if lines is None else lines, cy, cx)
-    state_module.state.update(overrides)
-    return state_module.state
+def make_editor(lines=None, cy=0, cx=0, mode=Mode.COMMAND, command_field=None, save=None) -> Editor:
+    """
+    An Editor on a Text of `lines` with the Cursor at (cy, cx), in `mode`,
+    holding `command_field` (default: empty). `save` defaults to one that
+    always succeeds and writes nothing.
+    """
+    text = Text([""] if lines is None else lines, cy, cx)
+    editor = Editor(text, save or (lambda lines: True))
+    editor.mode = mode
+    if command_field is not None:
+        editor.command_field = command_field
+    return editor
 
 
 def make_command_field(text, cursor=None):
@@ -68,15 +69,15 @@ class Frame:
         return self.rows.get(n, "")
 
 
-def render_frame(cols: int, rows: int) -> Frame:
-    """Call render() with a fake terminal of cols x rows and parse what it wrote."""
+def render_frame(editor: Editor, cols: int, rows: int) -> Frame:
+    """Render `editor` on a fake terminal of cols x rows and parse what was written."""
     from presentation import render
 
     out = io.StringIO()
     with mock.patch.object(render.os, "get_terminal_size",
                            return_value=os.terminal_size((cols, rows))), \
             mock.patch.object(render.sys, "stdout", out):
-        render.render()
+        render.render(editor)
     return Frame(out.getvalue(), usable_text_rows=rows - 2)
 
 
