@@ -48,7 +48,7 @@ src/
     inputs/keys.py
       - ArrowKey, Resized(cols, rows), Key, Input, ESC, ENTER, BACKSPACE, TAB, CTRL_C
     inputs/inputs.py
-      - Inputs(terminal).stream() -> Iterator[Input]  # forever: Resized on resize, then the valid Keys of each read
+      - Inputs(terminal).stream() -> Iterator[Input]  # forever: Resized on resize, then the valid Keys of each read (a split escape sequence is held for the next one)
       - _keys(text) -> list[Key]               # arrows, special keys, supported characters; everything else dropped
 
     text/text.py

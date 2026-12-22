@@ -14,6 +14,8 @@ ARROWS = {
 
 # an escape sequence (CSI "ESC [ ... final" or SS3 "ESC O x"), or any one character
 TOKEN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1bO.|.", re.DOTALL)
+# an escape sequence that may still be arriving
+PARTIAL = re.compile(r"\x1b(\[[0-?]*[ -/]*|O)?\Z")
 
 
 class Inputs:
@@ -23,11 +25,15 @@ class Inputs:
     def stream(self) -> Iterator[Input]:
         # keeps a UTF-8 character split across two reads until its second half arrives
         decoder = codecs.getincrementaldecoder("utf-8")(errors="ignore")
+        pending = ""
         while True:
             data = self._terminal.read_bytes()
             if self._terminal.was_resized():
                 yield Resized(*self._terminal.size())
-            yield from _keys(decoder.decode(data))
+            text = pending + decoder.decode(data)
+            partial = PARTIAL.search(text) if data else None  # after a quiet read it is complete
+            pending = partial.group() if partial else ""
+            yield from _keys(text.removesuffix(pending))
 
 
 def _keys(text: str) -> list[Key]:

@@ -1,4 +1,6 @@
 import os
+import shutil
+import tempfile
 
 from domain.support import Support, UnsupportedFile
 
@@ -28,10 +30,20 @@ class Files:
 
     @staticmethod
     def save(path: str, lines: list[str]) -> None:
+        target = os.path.realpath(path)  # write through a symlink, don't replace it
+        temp = None
         try:
-            with open(path, "w", encoding="utf-8") as file:
+            open(target, "a").close()  # still refuse a read-only file
+            fd, temp = tempfile.mkstemp(dir=os.path.dirname(target))
+            with open(fd, "w", encoding="utf-8") as file:
                 file.write("\n".join(lines))
+                file.flush()
+                os.fsync(fd)
+            shutil.copymode(target, temp)
+            os.replace(temp, target)  # the file is never left half written
         except OSError as error:
+            if temp and os.path.exists(temp):
+                os.remove(temp)
             raise SaveFailed(error.strerror or str(error)) from error
 
     @staticmethod
@@ -42,6 +54,8 @@ class Files:
                 return file.read()
         except UnicodeDecodeError:
             raise RefusedFile("File is not UTF-8 text") from None
+        except OSError as error:
+            raise RefusedFile(error.strerror or str(error)) from None
 
     @staticmethod
     def _split_lines(contents: str) -> list[str]:
